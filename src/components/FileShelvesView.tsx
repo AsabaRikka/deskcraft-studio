@@ -20,6 +20,7 @@ import {
   formatRelativeTime,
 } from '../utils/format';
 import { api } from '../api/client';
+import { canEditInBrowser, canPreviewInBrowser } from '../utils/fileCapabilities';
 import { FileTypeIcon } from './FileTypeIcon';
 
 interface Props {
@@ -28,7 +29,8 @@ interface Props {
   selectedItemId: string | null;
   onSelectItem: (item: FileItem) => void;
   onEnterFolder: (item: FileItem) => void;
-  onOpenWorkbench: (item: FileItem) => void;
+  onOpenWorkbench: (item: FileItem, mode?: 'preview' | 'edit') => void;
+  onContextMenuItem: (item: FileItem, x: number, y: number) => void;
   onOpenExternal: (item: FileItem) => void;
   onRevealItem: (item: FileItem) => void;
   onAssignShelf: (fileName: string, shelfId: string) => void;
@@ -77,6 +79,7 @@ export function FileShelvesView({
   onSelectItem,
   onEnterFolder,
   onOpenWorkbench,
+  onContextMenuItem,
   onOpenExternal,
   onRevealItem,
   onAssignShelf,
@@ -370,12 +373,8 @@ export function FileShelvesView({
                       shelf.items.map((item) => {
                         const selected = selectedItemId === item.id;
                         const isDragging = draggingFile === item.name;
-                        const canViewInline =
-                          item.canPreviewText ||
-                          item.canPreviewImage ||
-                          item.canPreviewVideo ||
-                          item.canPreviewAudio ||
-                          item.canPreviewPdf;
+                        const canViewInline = canPreviewInBrowser(item);
+                        const canEditInline = canEditInBrowser(item);
 
                         return (
                           <div
@@ -399,8 +398,14 @@ export function FileShelvesView({
                             }}
                             onDoubleClick={() => {
                               if (item.isDirectory) onEnterFolder(item);
-                              else if (canViewInline) onOpenWorkbench(item);
+                              else if (canEditInline) onOpenWorkbench(item, 'edit');
+                              else if (canViewInline) onOpenWorkbench(item, 'preview');
                               else onOpenExternal(item);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onContextMenuItem(item, e.clientX, e.clientY);
                             }}
                             className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
                               selected
@@ -469,17 +474,17 @@ export function FileShelvesView({
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onOpenWorkbench(item);
+                                    onOpenWorkbench(item, canEditInline ? 'edit' : 'preview');
                                   }}
-                                  title={item.canPreviewText ? '在网页中查看并直接编辑' : '在网页中在线预览'}
+                                  title={canEditInline ? '在线编辑文件内容' : '在线预览'}
                                   className="opacity-0 group-hover:opacity-100 px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer"
                                 >
-                                  {item.canPreviewText ? (
+                                  {canEditInline ? (
                                     <PencilSimple size={11} weight="bold" />
                                   ) : (
                                     <Eye size={11} weight="bold" />
                                   )}
-                                  <span>{item.canPreviewText ? '编辑' : '预览'}</span>
+                                  <span>{canEditInline ? '编辑' : '预览'}</span>
                                 </button>
                               ) : null}
 

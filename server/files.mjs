@@ -76,9 +76,10 @@ export const SMART_TOPICS = {
 };
 
 const TEXT_PREVIEW_EXTS = new Set([
-  '.txt', '.md', '.markdown', '.json', '.js', '.jsx', '.ts', '.tsx', '.css', '.scss', '.html',
+  '.txt', '.md', '.markdown', '.json', '.js', '.jsx', '.ts', '.tsx', '.css', '.scss', '.html', '.htm',
   '.xml', '.yml', '.yaml', '.toml', '.py', '.go', '.rs', '.java', '.c', '.cpp',
-  '.h', '.cs', '.sql', '.csv', '.log', '.ini', '.conf', '.sh', '.ps1', '.bat', '.env', '.srt', '.vtt',
+  '.h', '.cs', '.sql', '.csv', '.tsv', '.log', '.ini', '.conf', '.sh', '.ps1', '.bat', '.cmd', '.vbs',
+  '.env', '.srt', '.vtt', '.vue', '.svelte', '.php', '.rb', '.lua', '.jsxinc', '.reg', '.properties',
 ]);
 
 const IMAGE_PREVIEW_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.bmp', '.ico', '.avif']);

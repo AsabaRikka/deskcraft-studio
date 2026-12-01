@@ -1362,6 +1362,17 @@ async function handleRequest(req, res) {
         return sendJson(res, 200, { ok: true, size: st.size, mtimeMs: st.mtimeMs });
       }
 
+      if (pathname === '/agent/write-binary' && req.method === 'POST') {
+        if (!config.allowWrite) return sendJson(res, 403, { error: '远程节点当前为只读模式' });
+        const body = await readJsonBody(req);
+        if (!isPathAllowed(body.targetPath)) return sendJson(res, 403, { error: '无权修改该路径' });
+        const buf = Buffer.from(String(body.base64 || ''), 'base64');
+        await fs.writeFile(body.targetPath, buf);
+        const st = await fs.stat(body.targetPath);
+        addLog('POST', '/agent/write-binary', 200, req.socket?.remoteAddress);
+        return sendJson(res, 200, { ok: true, size: st.size, mtimeMs: st.mtimeMs });
+      }
+
       if (pathname === '/agent/create' && req.method === 'POST') {
         if (!config.allowWrite) return sendJson(res, 403, { error: '远程节点当前为只读模式' });
         const body = await readJsonBody(req);

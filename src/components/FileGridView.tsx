@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowSquareOut, FolderOpen, Clock, PencilSimple, Eye, CaretRight } from '@phosphor-icons/react';
 import type { FileItem, SmartTopic } from '../types';
-import { SMART_TOPIC_META, formatBytes, formatRelativeTime } from '../utils/format';
+import { SMART_TOPIC_META, formatBytes } from '../utils/format';
+import { canEditInBrowser, canPreviewInBrowser } from '../utils/fileCapabilities';
 import { api } from '../api/client';
 import { FileTypeIcon } from './FileTypeIcon';
 
@@ -11,7 +12,8 @@ interface Props {
   selectedItemId: string | null;
   onSelectItem: (item: FileItem) => void;
   onEnterFolder: (item: FileItem) => void;
-  onOpenWorkbench: (item: FileItem) => void;
+  onOpenWorkbench: (item: FileItem, mode?: 'preview' | 'edit') => void;
+  onContextMenuItem: (item: FileItem, x: number, y: number) => void;
   onOpenExternal: (item: FileItem) => void;
   onRevealItem: (item: FileItem) => void;
 }
@@ -34,6 +36,7 @@ export function FileGridView({
   onSelectItem,
   onEnterFolder,
   onOpenWorkbench,
+  onContextMenuItem,
   onOpenExternal,
   onRevealItem,
 }: Props) {
@@ -105,12 +108,8 @@ export function FileGridView({
         {filtered.map((item, idx) => {
           const selected = selectedItemId === item.id;
           const topicMeta = SMART_TOPIC_META[item.smartTopic] || SMART_TOPIC_META.general;
-          const canViewInline =
-            item.canPreviewText ||
-            item.canPreviewImage ||
-            item.canPreviewVideo ||
-            item.canPreviewAudio ||
-            item.canPreviewPdf;
+          const canViewInline = canPreviewInBrowser(item);
+          const canEditInline = canEditInBrowser(item);
 
           return (
             <motion.div
@@ -121,8 +120,14 @@ export function FileGridView({
               onClick={() => (item.isDirectory ? onEnterFolder(item) : onSelectItem(item))}
               onDoubleClick={() => {
                 if (item.isDirectory) onEnterFolder(item);
-                else if (canViewInline) onOpenWorkbench(item);
+                else if (canEditInline) onOpenWorkbench(item, 'edit');
+                else if (canViewInline) onOpenWorkbench(item, 'preview');
                 else onOpenExternal(item);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onContextMenuItem(item, e.clientX, e.clientY);
               }}
               className={`group surface-card rounded-2xl overflow-hidden flex flex-col cursor-pointer transition-all hover:-translate-y-0.5 ${
                 selected
@@ -182,13 +187,13 @@ export function FileGridView({
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        onOpenWorkbench(item);
+                        onOpenWorkbench(item, canEditInline ? 'edit' : 'preview');
                       }}
-                      title={item.canPreviewText ? '在线编辑' : '在线预览'}
+                      title={canEditInline ? '在线编辑' : '在线预览'}
                       className="px-2 h-7 rounded-lg bg-blue-600 text-white text-[11px] font-semibold flex items-center gap-1 shadow-xs cursor-pointer"
                     >
-                      {item.canPreviewText ? <PencilSimple size={11} weight="bold" /> : <Eye size={11} weight="bold" />}
-                      <span>{item.canPreviewText ? '编辑' : '预览'}</span>
+                      {canEditInline ? <PencilSimple size={11} weight="bold" /> : <Eye size={11} weight="bold" />}
+                      <span>{canEditInline ? '编辑' : '预览'}</span>
                     </button>
                   ) : (
                     <button

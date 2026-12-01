@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { WarningCircle, ArrowsClockwise, FilePlus, X } from '@phosphor-icons/react';
+import {
+  WarningCircle,
+  ArrowsClockwise,
+  FilePlus,
+  X,
+  Eye,
+  PencilSimple,
+  Info,
+  FolderOpen,
+  ArrowSquareOut,
+  Copy,
+  CaretRight,
+} from '@phosphor-icons/react';
 import type {
   DeepSearchHit,
   FileCategory,
@@ -18,6 +30,7 @@ import type {
 } from './types';
 import { api } from './api/client';
 import { FILE_CATEGORY_META } from './utils/format';
+import { canEditInBrowser, canPreviewInBrowser } from './utils/fileCapabilities';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { FileShelvesView } from './components/FileShelvesView';
@@ -82,7 +95,9 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   const [memHistory, setMemHistory] = useState<number[]>([]);
 
   const [selectedFile, setSelectedFile] = useState<FileItem | null>(null);
-  const [workbenchFile, setWorkbenchFile] = useState<FileItem | null>(null);
+  const [workbenchState, setWorkbenchState] = useState<{ file: FileItem; mode: 'preview' | 'edit' } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: FileItem } | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
   const [selectedApp, setSelectedApp] = useState<SoftwareItem | null>(null);
   const [selectedProc, setSelectedProc] = useState<ProcessItem | null>(null);
 
@@ -300,10 +315,62 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
 
   function handleEnterFolder(item: FileItem) {
     if (!item.isDirectory) return;
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    setContextMenu(null);
     setSelectedFile(null);
     setSearchQuery('');
     const nextSub = item.relativePath || (subPath ? `${subPath}/${item.name}` : item.name);
     setSubPath(nextSub);
+  }
+
+  // Left Single-Click -> Direct Preview (disambiguated cleanly from double-click!)
+  function handleFileLeftClick(item: FileItem) {
+    setContextMenu(null);
+    if (item.isDirectory) {
+      handleEnterFolder(item);
+      return;
+    }
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      setSelectedFile(null);
+      setWorkbenchState({ file: item, mode: 'preview' });
+    }, 210);
+  }
+
+  // Left Double-Click (or explicit Edit button) -> Direct Online Editor!
+  function handleOpenWorkbench(item: FileItem, mode: 'preview' | 'edit' = 'edit') {
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    setContextMenu(null);
+    setSelectedFile(null);
+    if (item.isDirectory) {
+      handleEnterFolder(item);
+      return;
+    }
+    const targetMode = mode === 'edit' && canEditInBrowser(item) ? 'edit' : 'preview';
+    setWorkbenchState({ file: item, mode: targetMode });
+  }
+
+  // Right-Click -> Context Menu (with "查看详细信息与属性" opening InspectorDrawer!)
+  function handleContextMenuItem(item: FileItem, x: number, y: number) {
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    const menuW = 210;
+    const menuH = 260;
+    const clampedX = Math.min(x, window.innerWidth - menuW - 12);
+    const clampedY = Math.min(y, window.innerHeight - menuH - 12);
+    setContextMenu({ x: Math.max(8, clampedX), y: Math.max(8, clampedY), item });
   }
 
   function handleJumpToDeepHitLocation(hit: DeepSearchHit) {
@@ -421,7 +488,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
       const refreshed = await api.scanWorkspace(activeTab, subPath);
       setScan(refreshed);
       const found = refreshed.items.find((i) => i.path === created.path);
-      if (found) setWorkbenchFile(found);
+      if (found) setWorkbenchState({ file: found, mode: 'edit' });
       notify(scan.isRemote ? '已在远程电脑新建文档' : '已新建本地文档', created.name, 'success');
     } catch (err) {
       notify('新建文档失败', (err as Error).message, 'error');
@@ -675,7 +742,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                   onToggleSearchContent={() => setSearchContent((v) => !v)}
                   onChangeCategory={setSearchCategory}
                   onClearSearch={() => setSearchQuery('')}
-                  onOpenWorkbench={(hit) => setWorkbenchFile(hit)}
+                  onOpenWorkbench={(hit) => handleOpenWorkbench(hit, canEditInBrowser(hit) ? 'edit' : 'preview')}
                   onJumpToLocation={handleJumpToDeepHitLocation}
                   onReveal={handleRevealFile}
                 />
@@ -711,9 +778,10 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                   scan={scan}
                   items={sortedItems}
                   selectedItemId={selectedFile?.id || null}
-                  onSelectItem={setSelectedFile}
+                  onSelectItem={handleFileLeftClick}
                   onEnterFolder={handleEnterFolder}
-                  onOpenWorkbench={(item) => setWorkbenchFile(item)}
+                  onOpenWorkbench={handleOpenWorkbench}
+                  onContextMenuItem={handleContextMenuItem}
                   onOpenExternal={handleOpenFile}
                   onRevealItem={handleRevealFile}
                   onAssignShelf={handleAssignShelf}
@@ -727,9 +795,10 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                 <FileGridView
                   items={sortedItems}
                   selectedItemId={selectedFile?.id || null}
-                  onSelectItem={setSelectedFile}
+                  onSelectItem={handleFileLeftClick}
                   onEnterFolder={handleEnterFolder}
-                  onOpenWorkbench={(item) => setWorkbenchFile(item)}
+                  onOpenWorkbench={handleOpenWorkbench}
+                  onContextMenuItem={handleContextMenuItem}
                   onOpenExternal={handleOpenFile}
                   onRevealItem={handleRevealFile}
                 />
@@ -737,20 +806,12 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                 <StorageTreemapView
                   scan={scan}
                   items={sortedItems}
-                  onSelectItem={setSelectedFile}
+                  onSelectItem={handleFileLeftClick}
                   onOpenItem={(item) => {
                     if (item.isDirectory) handleEnterFolder(item);
-                    else if (
-                      item.canPreviewText ||
-                      item.canPreviewImage ||
-                      item.canPreviewVideo ||
-                      item.canPreviewAudio ||
-                      item.canPreviewPdf
-                    ) {
-                      setWorkbenchFile(item);
-                    } else {
-                      handleOpenFile(item);
-                    }
+                    else if (canEditInBrowser(item)) handleOpenWorkbench(item, 'edit');
+                    else if (canPreviewInBrowser(item)) handleOpenWorkbench(item, 'preview');
+                    else handleOpenFile(item);
                   }}
                   onOpenOrganize={() => setShowOrganize(true)}
                 />
@@ -770,7 +831,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             onClose={() => setSelectedFile(null)}
             onOpenWorkbench={(item) => {
               setSelectedFile(null);
-              setWorkbenchFile(item);
+              handleOpenWorkbench(item, canEditInBrowser(item) ? 'edit' : 'preview');
             }}
             onEnterFolder={(item) => {
               setSelectedFile(null);
@@ -808,12 +869,16 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
 
       {/* Full In-Browser File Viewer & Live Editor Modal */}
       <AnimatePresence>
-        {workbenchFile && (
+        {workbenchState && (
           <FileWorkbenchModal
-            file={workbenchFile}
+            file={workbenchState.file}
+            initialMode={workbenchState.mode}
             siblingFiles={isDeepSearchActive ? deepResults : sortedItems}
-            onSelectFile={(next) => setWorkbenchFile(next)}
-            onClose={() => setWorkbenchFile(null)}
+            onSelectFile={(next, nextMode) =>
+              setWorkbenchState({ file: next, mode: nextMode || workbenchState.mode })
+            }
+            onShowProperties={(item) => setSelectedFile(item)}
+            onClose={() => setWorkbenchState(null)}
             onSaved={() => {
               if (activeTab !== 'software' && activeTab !== 'processes') {
                 loadWorkspaceScan(activeTab, subPath);
@@ -825,6 +890,120 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
           />
         )}
       </AnimatePresence>
+
+      {/* Right-Click File / Folder Context Menu */}
+      {contextMenu && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setContextMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setContextMenu(null);
+          }}
+        >
+          <div
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed w-[212px] py-1.5 rounded-xl surface-float border border-[var(--border-strong)] shadow-xl text-[12.5px] text-[var(--ink-primary)] select-none"
+          >
+            <div className="px-3 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] truncate border-b border-[var(--border-subtle)] mb-1">
+              {contextMenu.item.name}
+            </div>
+
+            {contextMenu.item.isDirectory ? (
+              <button
+                onClick={() => {
+                  const it = contextMenu.item;
+                  setContextMenu(null);
+                  handleEnterFolder(it);
+                }}
+                className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 cursor-pointer"
+              >
+                <CaretRight size={14} weight="bold" />
+                <span>进入文件夹</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    const it = contextMenu.item;
+                    setContextMenu(null);
+                    handleOpenWorkbench(it, 'preview');
+                  }}
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 cursor-pointer"
+                >
+                  <Eye size={14} weight="duotone" />
+                  <span>直接预览</span>
+                </button>
+                {canEditInBrowser(contextMenu.item) && (
+                  <button
+                    onClick={() => {
+                      const it = contextMenu.item;
+                      setContextMenu(null);
+                      handleOpenWorkbench(it, 'edit');
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 font-semibold cursor-pointer"
+                  >
+                    <PencilSimple size={14} weight="duotone" />
+                    <span>在线编辑文件</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            <button
+              onClick={() => {
+                const it = contextMenu.item;
+                setContextMenu(null);
+                setSelectedFile(it);
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 font-semibold cursor-pointer"
+            >
+              <Info size={14} weight="duotone" className="text-blue-600" />
+              <span>查看详细信息与属性</span>
+            </button>
+
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+            <button
+              onClick={() => {
+                const it = contextMenu.item;
+                setContextMenu(null);
+                handleOpenFile(it);
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <ArrowSquareOut size={14} />
+              <span>使用系统默认程序打开</span>
+            </button>
+
+            <button
+              onClick={() => {
+                const it = contextMenu.item;
+                setContextMenu(null);
+                handleRevealFile(it);
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <FolderOpen size={14} />
+              <span>在资源管理器中定位</span>
+            </button>
+
+            <button
+              onClick={() => {
+                const p = contextMenu.item.path;
+                setContextMenu(null);
+                navigator.clipboard?.writeText(p);
+                notify('已复制完整路径', p, 'success');
+              }}
+              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <Copy size={14} />
+              <span>复制完整路径</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modals & Command Palette */}
       <AnimatePresence>
@@ -899,17 +1078,8 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             onSelectWorkspace={(id) => handleSelectTab(id)}
             onOpenFile={(file) => {
               if (file.isDirectory) handleEnterFolder(file);
-              else if (
-                file.canPreviewText ||
-                file.canPreviewImage ||
-                file.canPreviewVideo ||
-                file.canPreviewAudio ||
-                file.canPreviewPdf
-              ) {
-                setWorkbenchFile(file);
-              } else {
-                handleOpenFile(file);
-              }
+              else if (canPreviewInBrowser(file)) handleOpenWorkbench(file, 'preview');
+              else handleOpenFile(file);
             }}
             onLaunchApp={handleLaunchApp}
           />

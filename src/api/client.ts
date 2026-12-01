@@ -243,6 +243,40 @@ export const api = {
     });
   },
 
+  getOfficeDocument(filePath: string, remoteHostId?: string) {
+    const qs = new URLSearchParams({ path: filePath });
+    if (remoteHostId) qs.set('remoteHostId', remoteHostId);
+    return request<
+      | { kind: 'docx'; html: string; text: string }
+      | { kind: 'sheet'; sheets: { name: string; rows: string[][]; truncated?: boolean }[] }
+    >(`/api/files/office?${qs.toString()}`);
+  },
+
+  saveOfficeDocument(payload: {
+    targetPath: string;
+    remoteHostId?: string;
+    kind: 'docx' | 'sheet';
+    text?: string;
+    sheets?: { name: string; rows: string[][] }[];
+  }) {
+    return request<{ ok: boolean; size: number; mtimeMs: number }>('/api/files/office/save', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  writeFileBinary(payload: {
+    targetPath: string;
+    remoteHostId?: string;
+    base64: string;
+    saveAsCopy?: boolean;
+  }) {
+    return request<{ ok: boolean; path?: string; size: number; mtimeMs: number }>('/api/files/write-binary', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   createTextFile(parentDir: string, fileName: string, content = '', remoteHostId?: string) {
     return request<{ path: string; name: string; ext: string; size: number; mtimeMs: number }>(
       '/api/files/create',

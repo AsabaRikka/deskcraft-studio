@@ -8,6 +8,11 @@ import { loadState, saveState, makeId } from './store.mjs';
 import { initCurioServices, registerCurioRoutes } from './curio/routes.js';
 import { buildMountBatScript } from '../remote-agent/webdav.mjs';
 import {
+  parseOfficeBuffer,
+  buildDocxBufferFromText,
+  buildSheetBufferFromData,
+} from './office.mjs';
+import {
   getKnownWindowsPaths,
   browseLocalDirectories,
   resolveWorkspaceRoot,
@@ -65,7 +70,7 @@ const app = express();
 const PORT = Number(process.env.API_PORT || process.env.PORT || 3001);
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '30mb' }));
 
 // Mount Curio (Project 59) bookmark, sticky notes, todo, calendar, markdown & browser sync APIs
 registerCurioRoutes(app);
@@ -728,6 +733,101 @@ app.post('/api/files/write', async (req, res) => {
     }
     const result = await writeTextFile(targetPath, content);
     res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Read Office Document (.docx / .xlsx / .xls / .ods / .csv / .tsv) for live preview & editing
+app.get('/api/files/office', async (req, res) => {
+  try {
+    const targetPath = String(req.query.path || '');
+    const remoteHostId = String(req.query.remoteHostId || '');
+    const ext = path.extname(targetPath).toLowerCase();
+    let buffer;
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const r = await fetch(`http://${remote.host}:${remote.port}/agent/stream?path=${encodeURIComponent(targetPath)}`, {
+        headers: { 'X-Agent-Token': remote.token },
+      });
+      if (!r.ok) return res.status(r.status).json({ error: '读取远程文档失败' });
+      buffer = Buffer.from(await r.arrayBuffer());
+    } else {
+      if (!(await isPathAllowed(targetPath)) || !existsSync(targetPath)) {
+        return res.status(404).json({ error: '文件不存在或无权访问' });
+      }
+      buffer = await fs.readFile(targetPath);
+    }
+    const parsed = await parseOfficeBuffer(buffer, ext);
+    res.json(parsed);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Save edited Office Document (.docx / .xlsx / .xls / .csv / .tsv) back to disk (local or remote!)
+app.post('/api/files/office/save', async (req, res) => {
+  try {
+    const { targetPath, remoteHostId, kind, text, sheets } = req.body || {};
+    if (!targetPath) return res.status(400).json({ error: '缺少目标文件路径' });
+    const ext = path.extname(targetPath).toLowerCase();
+    let buf;
+    if (kind === 'docx' || ext === '.docx') {
+      buf = await buildDocxBufferFromText(text ?? '');
+    } else {
+      buf = buildSheetBufferFromData(sheets || [], ext);
+    }
+
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const result = await agentRequest(remote, '/agent/write-binary', {
+        method: 'POST',
+        body: { targetPath, base64: buf.toString('base64') },
+      });
+      return res.json(result);
+    }
+    if (!(await isPathAllowed(targetPath))) {
+      return res.status(403).json({ error: '无权写入该路径' });
+    }
+    await fs.writeFile(targetPath, buf);
+    const st = await fs.stat(targetPath);
+    res.json({ ok: true, size: st.size, mtimeMs: st.mtimeMs });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Save edited binary file (e.g. Canvas annotated PNG/JPEG image) back to disk (overwrite or copy!)
+app.post('/api/files/write-binary', async (req, res) => {
+  try {
+    const { targetPath, remoteHostId, base64, saveAsCopy = false } = req.body || {};
+    if (!targetPath || !base64) return res.status(400).json({ error: '缺少文件路径或内容' });
+    let finalPath = targetPath;
+    if (saveAsCopy) {
+      const ext = path.extname(targetPath);
+      const stem = targetPath.slice(0, targetPath.length - ext.length);
+      finalPath = `${stem}_已编辑_${Date.now().toString().slice(-4)}${ext}`;
+    }
+    const cleanB64 = String(base64).replace(/^data:[^;]+;base64,/, '');
+    const buf = Buffer.from(cleanB64, 'base64');
+
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const result = await agentRequest(remote, '/agent/write-binary', {
+        method: 'POST',
+        body: { targetPath: finalPath, base64: buf.toString('base64') },
+      });
+      return res.json({ ...result, path: finalPath });
+    }
+    if (!(await isPathAllowed(finalPath))) {
+      return res.status(403).json({ error: '无权写入该路径' });
+    }
+    await fs.writeFile(finalPath, buf);
+    const st = await fs.stat(finalPath);
+    res.json({ ok: true, path: finalPath, size: st.size, mtimeMs: st.mtimeMs });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

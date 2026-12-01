@@ -15,11 +15,14 @@
     "@phosphor-icons/react": "^2.1.7",
     "cheerio": "^1.0.0",
     "cors": "^2.8.5",
+    "docx": "^9.16.2",
     "express": "^5.1.0",
+    "mammoth": "^1.13.0",
     "motion": "^12.15.0",
     "multer": "^2.0.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.8",
