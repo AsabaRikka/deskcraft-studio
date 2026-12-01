@@ -14,6 +14,7 @@ import {
   StopCircle,
   ShieldCheck,
   TreeStructure,
+  Eye,
 } from '@phosphor-icons/react';
 import type {
   CustomShelf,
@@ -26,6 +27,7 @@ import type {
 } from '../types';
 import {
   FILE_CATEGORY_META,
+  SMART_TOPIC_META,
   SOFTWARE_CATEGORY_META,
   formatBytes,
   formatCpuSeconds,
@@ -43,6 +45,8 @@ interface FileInspectorProps {
   file: FileItem;
   customShelves: CustomShelf[];
   onClose: () => void;
+  onOpenWorkbench: (item: FileItem) => void;
+  onEnterFolder: (item: FileItem) => void;
   onOpenFile: (item: FileItem) => void;
   onRevealFile: (item: FileItem) => void;
   onRenameFile: (item: FileItem, nextName: string) => Promise<void>;
@@ -141,6 +145,8 @@ export function InspectorDrawer(props: Props) {
 function FileInspectorBody({
   file,
   customShelves,
+  onOpenWorkbench,
+  onEnterFolder,
   onOpenFile,
   onRevealFile,
   onRenameFile,
@@ -148,6 +154,12 @@ function FileInspectorBody({
   copied,
   onCopy,
 }: FileInspectorProps & { copied: boolean; onCopy: (p: string) => void }) {
+  const canViewInline =
+    file.canPreviewText ||
+    file.canPreviewImage ||
+    file.canPreviewVideo ||
+    file.canPreviewAudio ||
+    file.canPreviewPdf;
   const [textPreview, setTextPreview] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [nextName, setNextName] = useState(file.name);
@@ -237,28 +249,48 @@ function FileInspectorBody({
       </div>
 
       {/* Primary Action Buttons */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          onClick={() => onOpenFile(file)}
-          className="py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-semibold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98]"
-        >
-          <ArrowSquareOut size={15} weight="bold" />
-          <span>立即打开</span>
-        </button>
-        <button
-          onClick={() => onRevealFile(file)}
-          className="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] hover:bg-slate-200/60 dark:hover:bg-white/10 text-[var(--ink-primary)] text-[12.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
-        >
-          <FolderOpen size={15} />
-          <span>打开所在目录</span>
-        </button>
+      <div className="space-y-2">
+        {file.isDirectory ? (
+          <button
+            onClick={() => onEnterFolder(file)}
+            className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98]"
+          >
+            <FolderOpen size={16} weight="duotone" />
+            <span>在网页中进入文件夹</span>
+          </button>
+        ) : canViewInline ? (
+          <button
+            onClick={() => onOpenWorkbench(file)}
+            className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98]"
+          >
+            {file.canPreviewText ? <PencilSimple size={15} weight="bold" /> : <Eye size={15} weight="bold" />}
+            <span>{file.canPreviewText ? '全屏在线查看与编辑' : '全屏在线预览 / 播放'}</span>
+          </button>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => onOpenFile(file)}
+            className="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] hover:bg-slate-200/60 dark:hover:bg-white/10 text-[var(--ink-primary)] text-[12px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+          >
+            <ArrowSquareOut size={14} weight="bold" />
+            <span>系统打开</span>
+          </button>
+          <button
+            onClick={() => onRevealFile(file)}
+            className="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-muted)] hover:bg-slate-200/60 dark:hover:bg-white/10 text-[var(--ink-primary)] text-[12px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+          >
+            <FolderOpen size={14} />
+            <span>资源管理器</span>
+          </button>
+        </div>
       </div>
 
       {/* Visual Shelf Assignment */}
       <div className="space-y-1.5">
         <label className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] flex items-center gap-1.5">
           <Tag size={13} />
-          <span>所属视觉收纳盒</span>
+          <span>所属主题分类盒</span>
         </label>
         <select
           value={file.shelfId}
@@ -266,7 +298,7 @@ function FileInspectorBody({
           className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-strong)] text-[13px] text-[var(--ink-primary)] outline-none cursor-pointer"
         >
           {customShelves.length > 0 && (
-            <optgroup label="自定义收纳盒">
+            <optgroup label="自定义 / AI 智能分组">
               {customShelves.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -274,8 +306,8 @@ function FileInspectorBody({
               ))}
             </optgroup>
           )}
-          <optgroup label="智能默认分类">
-            {Object.entries(FILE_CATEGORY_META).map(([k, meta]) => (
+          <optgroup label="默认语义主题">
+            {Object.entries(SMART_TOPIC_META).map(([k, meta]) => (
               <option key={k} value={k}>
                 {meta.label}
               </option>

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowSquareOut, FolderOpen, Clock } from '@phosphor-icons/react';
-import type { FileCategory, FileItem } from '../types';
-import { FILE_CATEGORY_META, formatBytes, formatRelativeTime } from '../utils/format';
+import { ArrowSquareOut, FolderOpen, Clock, PencilSimple, Eye, CaretRight } from '@phosphor-icons/react';
+import type { FileItem, SmartTopic } from '../types';
+import { SMART_TOPIC_META, formatBytes, formatRelativeTime } from '../utils/format';
 import { api } from '../api/client';
 import { FileTypeIcon } from './FileTypeIcon';
 
@@ -10,20 +10,21 @@ interface Props {
   items: FileItem[];
   selectedItemId: string | null;
   onSelectItem: (item: FileItem) => void;
-  onOpenItem: (item: FileItem) => void;
+  onEnterFolder: (item: FileItem) => void;
+  onOpenWorkbench: (item: FileItem) => void;
+  onOpenExternal: (item: FileItem) => void;
   onRevealItem: (item: FileItem) => void;
 }
 
-const FILTER_ORDER: ('all' | FileCategory | 'stale')[] = [
+const FILTER_ORDER: ('all' | SmartTopic | 'stale')[] = [
   'all',
-  'folders',
-  'documents',
-  'images',
-  'code',
-  'media',
-  'archives',
-  'shortcuts',
-  'others',
+  'scripts_docs',
+  'video_assets',
+  'design_ae',
+  'code_dev',
+  'packages_archive',
+  'shortcuts_tools',
+  'general',
   'stale',
 ];
 
@@ -31,28 +32,30 @@ export function FileGridView({
   items,
   selectedItemId,
   onSelectItem,
-  onOpenItem,
+  onEnterFolder,
+  onOpenWorkbench,
+  onOpenExternal,
   onRevealItem,
 }: Props) {
-  const [filter, setFilter] = useState<'all' | FileCategory | 'stale'>('all');
+  const [filter, setFilter] = useState<'all' | SmartTopic | 'stale'>('all');
 
   const counts: Record<string, number> = {
     all: items.length,
     stale: items.filter((i) => !i.isDirectory && i.isStale).length,
   };
   for (const item of items) {
-    counts[item.category] = (counts[item.category] || 0) + 1;
+    counts[item.smartTopic] = (counts[item.smartTopic] || 0) + 1;
   }
 
   const filtered = items.filter((item) => {
     if (filter === 'all') return true;
     if (filter === 'stale') return !item.isDirectory && item.isStale;
-    return item.category === filter;
+    return item.smartTopic === filter;
   });
 
   return (
     <div className="p-6 max-w-[1640px] mx-auto space-y-5">
-      {/* Category Filter Strip */}
+      {/* Smart Topic Filter Strip */}
       <div className="flex flex-wrap items-center gap-2">
         {FILTER_ORDER.map((key) => {
           const count = counts[key] || 0;
@@ -63,13 +66,13 @@ export function FileGridView({
               ? '全部'
               : key === 'stale'
                 ? '30天未改动'
-                : FILE_CATEGORY_META[key].label;
+                : SMART_TOPIC_META[key].label;
           const dotColor =
             key === 'all'
               ? '#2563EB'
               : key === 'stale'
                 ? '#D97706'
-                : FILE_CATEGORY_META[key].color;
+                : SMART_TOPIC_META[key].color;
 
           return (
             <button
@@ -101,7 +104,13 @@ export function FileGridView({
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
         {filtered.map((item, idx) => {
           const selected = selectedItemId === item.id;
-          const meta = FILE_CATEGORY_META[item.category];
+          const topicMeta = SMART_TOPIC_META[item.smartTopic] || SMART_TOPIC_META.general;
+          const canViewInline =
+            item.canPreviewText ||
+            item.canPreviewImage ||
+            item.canPreviewVideo ||
+            item.canPreviewAudio ||
+            item.canPreviewPdf;
 
           return (
             <motion.div
@@ -109,8 +118,12 @@ export function FileGridView({
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.2, delay: Math.min(idx * 0.015, 0.25) }}
-              onClick={() => onSelectItem(item)}
-              onDoubleClick={() => onOpenItem(item)}
+              onClick={() => (item.isDirectory ? onEnterFolder(item) : onSelectItem(item))}
+              onDoubleClick={() => {
+                if (item.isDirectory) onEnterFolder(item);
+                else if (canViewInline) onOpenWorkbench(item);
+                else onOpenExternal(item);
+              }}
               className={`group surface-card rounded-2xl overflow-hidden flex flex-col cursor-pointer transition-all hover:-translate-y-0.5 ${
                 selected
                   ? 'ring-2 ring-blue-600 border-blue-600/40'
@@ -130,19 +143,20 @@ export function FileGridView({
                   <div
                     className="w-full h-full flex flex-col items-center justify-center gap-2 relative"
                     style={{
-                      background: `radial-gradient(circle at 50% 35%, ${meta.bgSoft}, transparent 75%)`,
+                      background: `radial-gradient(circle at 50% 35%, ${topicMeta.bgSoft}, transparent 75%)`,
                     }}
                   >
                     <div className="w-12 h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs flex items-center justify-center group-hover:scale-105 transition-transform">
                       <FileTypeIcon category={item.category} ext={item.ext} size={26} />
                     </div>
-                    <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[var(--ink-secondary)]">
-                      {item.isDirectory ? `${item.childCount} 项` : item.ext.replace('.', '') || 'FILE'}
+                    <span className="font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] text-[var(--ink-secondary)] max-w-[90%] truncate">
+                      {item.isDirectory
+                        ? item.summaryHint || `${item.childCount} 项`
+                        : item.ext.replace('.', '').toUpperCase() || 'FILE'}
                     </span>
                   </div>
                 )}
 
-                {/* Stale tag */}
                 {item.isStale && !item.isDirectory && (
                   <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/90 text-white text-[10px] font-semibold shadow-xs">
                     <Clock size={10} weight="bold" />
@@ -152,16 +166,42 @@ export function FileGridView({
 
                 {/* Hover Quick Buttons */}
                 <div className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenItem(item);
-                    }}
-                    title="打开"
-                    className="w-7 h-7 rounded-lg bg-slate-900/75 text-white hover:bg-blue-600 flex items-center justify-center backdrop-blur-sm transition-colors cursor-pointer"
-                  >
-                    <ArrowSquareOut size={13} weight="bold" />
-                  </button>
+                  {item.isDirectory ? (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEnterFolder(item);
+                      }}
+                      title="进入文件夹"
+                      className="px-2 h-7 rounded-lg bg-blue-600 text-white text-[11px] font-semibold flex items-center gap-0.5 shadow-xs cursor-pointer"
+                    >
+                      <span>进入</span>
+                      <CaretRight size={11} weight="bold" />
+                    </button>
+                  ) : canViewInline ? (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenWorkbench(item);
+                      }}
+                      title={item.canPreviewText ? '在线编辑' : '在线预览'}
+                      className="px-2 h-7 rounded-lg bg-blue-600 text-white text-[11px] font-semibold flex items-center gap-1 shadow-xs cursor-pointer"
+                    >
+                      {item.canPreviewText ? <PencilSimple size={11} weight="bold" /> : <Eye size={11} weight="bold" />}
+                      <span>{item.canPreviewText ? '编辑' : '预览'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenExternal(item);
+                      }}
+                      title="系统打开"
+                      className="w-7 h-7 rounded-lg bg-slate-900/75 text-white hover:bg-blue-600 flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                    >
+                      <ArrowSquareOut size={13} weight="bold" />
+                    </button>
+                  )}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -184,10 +224,15 @@ export function FileGridView({
                   {item.name}
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-                  <span className="font-mono">
-                    {item.isDirectory ? '文件夹' : formatBytes(item.size)}
+                  <span
+                    className="font-medium truncate max-w-[100px]"
+                    style={{ color: topicMeta.color }}
+                  >
+                    {topicMeta.label}
                   </span>
-                  <span>{formatRelativeTime(item.mtimeMs)}</span>
+                  <span className="font-mono shrink-0">
+                    {item.isDirectory ? `${item.childCount}项` : formatBytes(item.size)}
+                  </span>
                 </div>
               </div>
             </motion.div>

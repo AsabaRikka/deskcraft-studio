@@ -8,6 +8,15 @@ export type FileCategory =
   | 'folders'
   | 'others';
 
+export type SmartTopic =
+  | 'scripts_docs'
+  | 'video_assets'
+  | 'design_ae'
+  | 'code_dev'
+  | 'packages_archive'
+  | 'shortcuts_tools'
+  | 'general';
+
 export interface WorkspaceEntry {
   id: string;
   name: string;
@@ -29,9 +38,12 @@ export interface FileItem {
   id: string;
   name: string;
   path: string;
+  relativePath?: string;
   ext: string;
   isDirectory: boolean;
   category: FileCategory;
+  smartTopic: SmartTopic;
+  summaryHint?: string;
   shelfId: string;
   size: number;
   childCount: number;
@@ -40,6 +52,23 @@ export interface FileItem {
   isStale: boolean;
   canPreviewImage: boolean;
   canPreviewText: boolean;
+  canPreviewVideo?: boolean;
+  canPreviewAudio?: boolean;
+  canPreviewPdf?: boolean;
+}
+
+export interface DeepSearchHit extends FileItem {
+  workspaceId: string;
+  workspaceName: string;
+  workspaceAccent: string;
+  relativePath: string;
+  parentSubPath: string;
+  matchSnippet?: string;
+}
+
+export interface BreadcrumbSegment {
+  label: string;
+  subPath: string;
 }
 
 export interface OrganizeMove {
@@ -63,7 +92,11 @@ export interface OrganizeHistoryBatch {
 
 export interface WorkspaceScanResult {
   workspaceId: string;
+  shelfScopeKey: string;
+  rootPath: string;
   path: string;
+  subPath: string;
+  breadcrumbs: BreadcrumbSegment[];
   scannedAt: number;
   items: FileItem[];
   customShelves: CustomShelf[];
@@ -76,6 +109,7 @@ export interface WorkspaceScanResult {
     installerCount: number;
     cleanlinessScore: number;
     categoryBreakdown: Record<string, { count: number; size: number }>;
+    topicBreakdown?: Record<string, { count: number; size: number }>;
   };
   history: OrganizeHistoryBatch[];
 }

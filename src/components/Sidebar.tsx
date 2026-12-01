@@ -18,7 +18,7 @@ import { SuiteSwitcher, type SuiteId } from './SuiteSwitcher';
 
 interface SidebarProps {
   workspaces: WorkspaceEntry[];
-  activeTab: string; // workspace id or 'software'
+  activeTab: string; // workspace id or 'software' or 'processes'
   onSelectTab: (tab: string) => void;
   onOpenAddFolder: () => void;
   onRemoveWorkspace: (id: string) => void;
@@ -86,7 +86,7 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Dual-Project Entrance Switcher */}
+      {/* Top 3-Pillar Switcher */}
       <SuiteSwitcher activeSuite="deskcraft" onSwitchSuite={onSwitchSuite} variant="deskcraft" />
 
       {/* Quick Command Palette Trigger */}
@@ -107,11 +107,21 @@ export function Sidebar({
 
       {/* Scrollable Nav */}
       <div className="flex-1 overflow-y-auto px-3 space-y-5">
-        {/* Core Section */}
+        {/* Unified Directories Section: Desktop + All Added Folders Together! */}
         <div>
-          <div className="px-2.5 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
-            核心空间
+          <div className="px-2.5 mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
+              目录与文件夹
+            </span>
+            <button
+              onClick={onOpenAddFolder}
+              className="flex items-center gap-1 text-[11.5px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
+            >
+              <Plus size={13} weight="bold" />
+              <span>添加</span>
+            </button>
           </div>
+
           <div className="space-y-1">
             {desktopWs && (
               <SidebarNavButton
@@ -120,9 +130,66 @@ export function Sidebar({
                 icon={<Desktop size={18} weight={activeTab === 'desktop' ? 'fill' : 'duotone'} />}
                 accent="#2563EB"
                 label="我的桌面"
-                badge={activeTab === 'desktop' && activeStats ? String(activeStats.totalItems) : undefined}
+                sublabel={desktopWs.path}
+                badge={
+                  activeTab === 'desktop' && activeStats
+                    ? String(activeStats.totalItems)
+                    : undefined
+                }
               />
             )}
+
+            {customFolders.map((folder) => {
+              const isActive = activeTab === folder.id;
+              return (
+                <div key={folder.id} className="group relative">
+                  <SidebarNavButton
+                    active={isActive}
+                    onClick={() => onSelectTab(folder.id)}
+                    icon={
+                      <FolderSimple
+                        size={18}
+                        weight={isActive ? 'fill' : 'duotone'}
+                        color={isActive ? undefined : folder.accent}
+                      />
+                    }
+                    accent={folder.accent}
+                    label={folder.name}
+                    sublabel={folder.path}
+                    badge={
+                      isActive && activeStats ? String(activeStats.totalItems) : undefined
+                    }
+                  />
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveWorkspace(folder.id);
+                    }}
+                    title="从侧栏移除该文件夹（不删除本地文件）"
+                    className="opacity-0 group-hover:opacity-100 absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-rose-600 hover:bg-rose-500/10 transition-all cursor-pointer z-20"
+                  >
+                    <Trash size={13} />
+                  </button>
+                </div>
+              );
+            })}
+
+            <button
+              onClick={onOpenAddFolder}
+              className="w-full mt-1 px-3 py-2 rounded-xl flex items-center gap-2 text-[12.5px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-black/4 dark:hover:bg-white/6 transition-colors cursor-pointer"
+            >
+              <Plus size={15} />
+              <span>添加文件夹</span>
+            </button>
+          </div>
+        </div>
+
+        {/* System, Local Software & Process Manager */}
+        <div>
+          <div className="px-2.5 mb-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
+            软件与进程
+          </div>
+          <div className="space-y-1">
             <SidebarNavButton
               active={activeTab === 'software'}
               onClick={() => onSelectTab('software')}
@@ -140,79 +207,6 @@ export function Sidebar({
               badge={processCount > 0 ? String(processCount) : undefined}
             />
           </div>
-        </div>
-
-        {/* Added Folders Section */}
-        <div>
-          <div className="px-2.5 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--ink-muted)]">
-              已添加文件夹
-            </span>
-            <button
-              onClick={onOpenAddFolder}
-              className="flex items-center gap-1 text-[11.5px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer"
-            >
-              <Plus size={13} weight="bold" />
-              <span>添加</span>
-            </button>
-          </div>
-
-          {customFolders.length === 0 ? (
-            <button
-              onClick={onOpenAddFolder}
-              className="w-full px-3 py-4 rounded-xl border border-dashed border-[var(--border-strong)] hover:border-blue-500/60 hover:bg-blue-500/4 transition-all text-left group cursor-pointer"
-            >
-              <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--ink-secondary)] group-hover:text-blue-600 dark:group-hover:text-blue-400">
-                <Plus size={15} weight="bold" />
-                <span>挂载常用文件夹</span>
-              </div>
-              <p className="text-[11px] text-[var(--ink-muted)] mt-1 leading-relaxed">
-                支持下载目录、项目素材库或任意本地盘符文件夹
-              </p>
-            </button>
-          ) : (
-            <div className="space-y-1">
-              {customFolders.map((folder) => {
-                const isActive = activeTab === folder.id;
-                return (
-                  <div key={folder.id} className="group relative">
-                    <SidebarNavButton
-                      active={isActive}
-                      onClick={() => onSelectTab(folder.id)}
-                      icon={
-                        <FolderSimple
-                          size={18}
-                          weight={isActive ? 'fill' : 'duotone'}
-                          color={isActive ? undefined : folder.accent}
-                        />
-                      }
-                      accent={folder.accent}
-                      label={folder.name}
-                      sublabel={folder.path}
-                    />
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveWorkspace(folder.id);
-                      }}
-                      title="从侧栏移除该文件夹（不删除本地文件）"
-                      className="opacity-0 group-hover:opacity-100 absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-rose-600 hover:bg-rose-500/10 transition-all cursor-pointer"
-                    >
-                      <Trash size={13} />
-                    </button>
-                  </div>
-                );
-              })}
-
-              <button
-                onClick={onOpenAddFolder}
-                className="w-full mt-1.5 px-3 py-2 rounded-xl flex items-center gap-2 text-[12.5px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-black/4 dark:hover:bg-white/6 transition-colors cursor-pointer"
-              >
-                <Plus size={15} />
-                <span>添加更多文件夹</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
 

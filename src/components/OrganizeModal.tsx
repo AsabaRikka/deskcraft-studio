@@ -21,6 +21,7 @@ import { FileTypeIcon } from './FileTypeIcon';
 
 interface Props {
   workspace: WorkspaceEntry;
+  subPath?: string;
   history: OrganizeHistoryBatch[];
   onClose: () => void;
   onApplied: (batchId: string | null, movedCount: number, label: string) => void;
@@ -29,37 +30,37 @@ interface Props {
 
 const STRATEGIES = [
   {
-    id: 'by-type',
-    title: '按类型智能归类',
-    desc: '文档、图片、影音、代码、安装包自动分盒，保留桌面快捷方式不动',
+    id: 'by-semantic',
+    title: '按智能主题归类（含文件夹）',
+    desc: '按文案文档、视频买量素材、AE设计工程、代码项目等主题，连同文件夹与散落文件一并整理',
     badge: '推荐',
   },
   {
     id: 'sync-shelves',
-    title: '按当前收纳盒落盘',
-    desc: '把你在空间画布中拖拽排好的自定义收纳盒直接变成真实子文件夹',
-    badge: '可视化同步',
+    title: '按当前画布分组落盘',
+    desc: '把你在画布中通过「AI 智能分类」或手动拖拽分好的主题盒直接同步成真实文件夹',
+    badge: '画布同步',
+  },
+  {
+    id: 'by-type',
+    title: '仅归类散落文件（不动文件夹）',
+    desc: '只整理散落在根目录的文件，保留现有文件夹和快捷方式在原地不动',
   },
   {
     id: 'by-month',
-    title: '按修改年月归档',
-    desc: '生成如「按月归档_2026-11」的时间轴文件夹，适合下载与素材目录',
+    title: '按修改年月归档散落文件',
+    desc: '生成如「按月归档_2026-12」的时间轴文件夹，适合下载与素材目录',
   },
   {
     id: 'clean-clutter',
     title: '仅清理沉淀与安装包',
     desc: '只收拢散落的压缩包、安装包以及超过 30 天未改动的文件',
   },
-  {
-    id: 'by-type-all',
-    title: '彻底归类（含快捷方式）',
-    desc: '连同 .lnk / .url 快捷方式一并收纳入对应文件夹，极致清爽',
-  },
 ];
 
-export function OrganizeModal({ workspace, history, onClose, onApplied, onUndo }: Props) {
+export function OrganizeModal({ workspace, subPath = '', history, onClose, onApplied, onUndo }: Props) {
   const [tab, setTab] = useState<'plan' | 'history'>('plan');
-  const [strategy, setStrategy] = useState('by-type');
+  const [strategy, setStrategy] = useState('by-semantic');
   const [plan, setPlan] = useState<OrganizePreviewPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
@@ -69,7 +70,7 @@ export function OrganizeModal({ workspace, history, onClose, onApplied, onUndo }
     let active = true;
     setLoading(true);
     api
-      .previewOrganize(workspace.id, strategy)
+      .previewOrganize(workspace.id, strategy, subPath)
       .then((res) => {
         if (active) setPlan(res);
       })
@@ -79,7 +80,7 @@ export function OrganizeModal({ workspace, history, onClose, onApplied, onUndo }
     return () => {
       active = false;
     };
-  }, [workspace.id, strategy]);
+  }, [workspace.id, strategy, subPath]);
 
   async function handleApply() {
     if (!plan || plan.totalMoves === 0) return;
@@ -90,7 +91,7 @@ export function OrganizeModal({ workspace, history, onClose, onApplied, onUndo }
       );
       const strategyLabel =
         STRATEGIES.find((s) => s.id === strategy)?.title || '智能整理';
-      const res = await api.applyOrganize(workspace.id, moves, strategyLabel);
+      const res = await api.applyOrganize(workspace.id, moves, strategyLabel, subPath);
       onApplied(res.batch?.id || null, res.movedCount, strategyLabel);
     } finally {
       setApplying(false);

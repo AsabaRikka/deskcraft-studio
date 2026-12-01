@@ -7,6 +7,7 @@ import type {
   ProcessScanResult,
   ProcessDetails,
   ProcessPriority,
+  DeepSearchHit,
 } from '../types';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -43,46 +44,62 @@ export const api = {
     });
   },
 
-  scanWorkspace(id: string) {
-    return request<WorkspaceScanResult>(`/api/workspaces/${encodeURIComponent(id)}/scan`);
+  scanWorkspace(id: string, subPath = '') {
+    const qs = subPath ? `?subPath=${encodeURIComponent(subPath)}` : '';
+    return request<WorkspaceScanResult>(`/api/workspaces/${encodeURIComponent(id)}/scan${qs}`);
   },
 
-  createShelf(workspaceId: string, payload: { name: string; accent: string }) {
+  smartClassify(workspaceId: string, subPath = '') {
+    return request<{ usedAi: boolean; shelfCount: number; classifiedCount: number }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/smart-classify`,
+      { method: 'POST', body: JSON.stringify({ subPath }) }
+    );
+  },
+
+  resetShelves(workspaceId: string, shelfScopeKey: string) {
+    return request<{ ok: boolean }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/reset-shelves`,
+      { method: 'POST', body: JSON.stringify({ shelfScopeKey }) }
+    );
+  },
+
+  createShelf(workspaceId: string, payload: { name: string; accent: string; scopeKey?: string }) {
     return request<{ shelf: { id: string; name: string; accent: string } }>(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/shelves`,
       { method: 'POST', body: JSON.stringify(payload) }
     );
   },
 
-  deleteShelf(workspaceId: string, shelfId: string) {
+  deleteShelf(workspaceId: string, shelfId: string, scopeKey?: string) {
+    const qs = scopeKey ? `?scopeKey=${encodeURIComponent(scopeKey)}` : '';
     return request<{ ok: boolean }>(
-      `/api/workspaces/${encodeURIComponent(workspaceId)}/shelves/${encodeURIComponent(shelfId)}`,
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/shelves/${encodeURIComponent(shelfId)}${qs}`,
       { method: 'DELETE' }
     );
   },
 
-  assignFileShelf(workspaceId: string, fileName: string, shelfId: string) {
+  assignFileShelf(workspaceId: string, fileName: string, shelfId: string, scopeKey?: string) {
     return request<{ ok: boolean }>(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/assign-shelf`,
-      { method: 'POST', body: JSON.stringify({ fileName, shelfId }) }
+      { method: 'POST', body: JSON.stringify({ fileName, shelfId, scopeKey }) }
     );
   },
 
-  previewOrganize(workspaceId: string, strategy: string) {
+  previewOrganize(workspaceId: string, strategy: string, subPath = '') {
     return request<OrganizePreviewPlan>(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/organize/preview`,
-      { method: 'POST', body: JSON.stringify({ strategy }) }
+      { method: 'POST', body: JSON.stringify({ strategy, subPath }) }
     );
   },
 
-  applyOrganize(workspaceId: string, moves: OrganizeMove[], label: string) {
+  applyOrganize(workspaceId: string, moves: OrganizeMove[], label: string, subPath = '') {
     return request<{
       batch: { id: string; count: number } | null;
       movedCount: number;
       errors: { file: string; reason: string }[];
     }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/organize/apply`, {
       method: 'POST',
-      body: JSON.stringify({ moves, label }),
+      body: JSON.stringify({ moves, label, subPath }),
     });
   },
 
@@ -93,13 +110,51 @@ export const api = {
     );
   },
 
+  deepSearch(params: {
+    q: string;
+    scope?: string;
+    category?: string;
+    searchContent?: boolean;
+  }) {
+    const qs = new URLSearchParams({
+      q: params.q,
+      scope: params.scope || 'all',
+      category: params.category || 'all',
+      content: params.searchContent ? '1' : '0',
+    });
+    return request<{ query: string; scope: string; total: number; results: DeepSearchHit[] }>(
+      `/api/files/deep-search?${qs.toString()}`
+    );
+  },
+
   getFileImageUrl(filePath: string) {
     return `/api/files/image?path=${encodeURIComponent(filePath)}`;
   },
 
+  getFileStreamUrl(filePath: string) {
+    return `/api/files/stream?path=${encodeURIComponent(filePath)}`;
+  },
+
   getFileText(filePath: string) {
-    return request<{ content: string; truncated: boolean }>(
+    return request<{ content: string; truncated: boolean; size: number; mtimeMs: number }>(
       `/api/files/text?path=${encodeURIComponent(filePath)}`
+    );
+  },
+
+  writeFileText(targetPath: string, content: string) {
+    return request<{ ok: boolean; size: number; mtimeMs: number }>('/api/files/write', {
+      method: 'POST',
+      body: JSON.stringify({ targetPath, content }),
+    });
+  },
+
+  createTextFile(parentDir: string, fileName: string, content = '') {
+    return request<{ path: string; name: string; ext: string; size: number; mtimeMs: number }>(
+      '/api/files/create',
+      {
+        method: 'POST',
+        body: JSON.stringify({ parentDir, fileName, content }),
+      }
     );
   },
 

@@ -6,16 +6,22 @@ import {
   MagicWand,
   ArrowsClockwise,
   FolderOpen,
-  Plus,
   ClockCounterClockwise,
   SortAscending,
   MagnifyingGlass,
   X,
+  ArrowLeft,
+  CaretRight,
+  Sparkle,
+  FilePlus,
 } from '@phosphor-icons/react';
-import type { FileViewMode, SortMode, WorkspaceEntry } from '../types';
+import type { BreadcrumbSegment, FileViewMode, SortMode, WorkspaceEntry } from '../types';
 
 interface TopBarProps {
   workspace: WorkspaceEntry;
+  currentPath: string;
+  breadcrumbs: BreadcrumbSegment[];
+  onNavigateSubPath: (subPath: string) => void;
   viewMode: FileViewMode;
   onChangeViewMode: (mode: FileViewMode) => void;
   sortMode: SortMode;
@@ -26,19 +32,24 @@ interface TopBarProps {
   isRefreshing: boolean;
   onOpenExplorer: () => void;
   onOpenOrganize: () => void;
-  onCreateShelf: () => void;
+  onSmartClassify: () => void;
+  isClassifying: boolean;
+  onCreateNewFile: () => void;
   hasUndoHistory: boolean;
   onQuickUndo: () => void;
 }
 
 const VIEW_TABS: { id: FileViewMode; label: string; icon: typeof SquaresFour }[] = [
-  { id: 'shelves', label: '空间收纳', icon: SquaresFour },
+  { id: 'shelves', label: '智能分类', icon: SquaresFour },
   { id: 'grid', label: '视觉画廊', icon: GridFour },
   { id: 'treemap', label: '占用热图', icon: ChartPieSlice },
 ];
 
 export function TopBar({
   workspace,
+  currentPath,
+  breadcrumbs,
+  onNavigateSubPath,
   viewMode,
   onChangeViewMode,
   sortMode,
@@ -49,14 +60,19 @@ export function TopBar({
   isRefreshing,
   onOpenExplorer,
   onOpenOrganize,
-  onCreateShelf,
+  onSmartClassify,
+  isClassifying,
+  onCreateNewFile,
   hasUndoHistory,
   onQuickUndo,
 }: TopBarProps) {
+  const isInSubfolder = breadcrumbs.length > 1;
+  const parentSubPath = isInSubfolder ? breadcrumbs[breadcrumbs.length - 2].subPath : '';
+
   return (
     <div className="shrink-0 bg-[var(--bg-surface)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] z-10">
       {/* Primary Navigation Row */}
-      <header className="h-[62px] px-6 flex items-center justify-between gap-4">
+      <header className="h-[62px] px-6 flex items-center justify-between gap-3">
         {/* Left: Workspace Title */}
         <div className="flex items-center gap-3 min-w-0 shrink-0">
           <div
@@ -77,7 +93,7 @@ export function TopBar({
               <button
                 key={tab.id}
                 onClick={() => onChangeViewMode(tab.id)}
-                className={`relative px-3.5 py-1.5 rounded-lg text-[12.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`relative px-3 py-1.5 rounded-lg text-[12.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'text-[var(--ink-primary)]'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
@@ -99,16 +115,24 @@ export function TopBar({
 
         {/* Right: Primary Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          {viewMode === 'shelves' && (
-            <button
-              onClick={onCreateShelf}
-              title="新建自定义桌面收纳盒"
-              className="px-3 py-1.5 rounded-xl text-[12.5px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-slate-50 dark:hover:bg-white/8 transition-all flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap"
-            >
-              <Plus size={14} weight="bold" />
-              <span>收纳盒</span>
-            </button>
-          )}
+          <button
+            onClick={onCreateNewFile}
+            title="在当前目录新建文本文档或脚本并立即编辑"
+            className="px-3 py-1.5 rounded-xl text-[12.5px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-slate-50 dark:hover:bg-white/8 transition-all flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+          >
+            <FilePlus size={15} weight="duotone" className="text-blue-600 dark:text-blue-400" />
+            <span className="hidden xl:inline">新建文档</span>
+          </button>
+
+          <button
+            disabled={isClassifying}
+            onClick={onSmartClassify}
+            title="按主题自动对当前目录下的所有文件夹和文件进行语义/AI智能分组"
+            className="px-3 py-1.5 rounded-xl text-[12.5px] font-semibold bg-blue-600/10 hover:bg-blue-600/18 border border-blue-600/25 text-blue-700 dark:text-blue-300 transition-all flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-50"
+          >
+            <Sparkle size={14} weight="duotone" className={isClassifying ? 'animate-spin' : ''} />
+            <span>{isClassifying ? '分类中...' : 'AI 智能分类'}</span>
+          </button>
 
           {hasUndoHistory && (
             <button
@@ -130,37 +154,73 @@ export function TopBar({
 
           <button
             onClick={onOpenOrganize}
-            className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold shadow-sm shadow-blue-600/25 flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-semibold shadow-sm shadow-blue-600/25 flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
           >
             <MagicWand size={15} weight="duotone" />
-            <span>智能整理</span>
+            <span>磁盘整理</span>
           </button>
         </div>
       </header>
 
-      {/* Secondary Path & Filter Utility Strip */}
-      <div className="px-6 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/60 flex items-center justify-between gap-3">
-        <button
-          onClick={onOpenExplorer}
-          title="点击在 Windows 资源管理器中打开此目录"
-          className="inline-flex items-center gap-1.5 min-w-0 max-w-[460px] px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] hover:bg-blue-600/[0.06] border border-[var(--border-subtle)] text-[11.5px] font-mono text-[var(--ink-secondary)] hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-        >
-          <FolderOpen size={14} weight="duotone" className="shrink-0 text-amber-600" />
-          <span className="truncate">{workspace.path}</span>
-        </button>
+      {/* Secondary Breadcrumb & Deep Search Utility Strip */}
+      <div className="px-6 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/60 flex flex-wrap items-center justify-between gap-3">
+        {/* Interactive Folder Breadcrumbs */}
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+          {isInSubfolder && (
+            <button
+              onClick={() => onNavigateSubPath(parentSubPath)}
+              title="返回上一级文件夹"
+              className="w-7 h-7 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowLeft size={14} weight="bold" />
+            </button>
+          )}
 
+          <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] min-w-0">
+            {breadcrumbs.map((seg, idx) => {
+              const isLast = idx === breadcrumbs.length - 1;
+              const label = idx === 0 ? workspace.name : seg.label;
+              return (
+                <span key={seg.subPath} className="inline-flex items-center gap-1 shrink-0">
+                  {idx > 0 && <CaretRight size={11} className="text-[var(--ink-muted)]" />}
+                  <button
+                    onClick={() => onNavigateSubPath(seg.subPath)}
+                    className={`px-1 py-0.5 rounded transition-colors cursor-pointer ${
+                      isLast
+                        ? 'font-bold text-[var(--ink-primary)]'
+                        : 'text-[var(--ink-secondary)] hover:text-blue-600 dark:hover:text-blue-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={onOpenExplorer}
+            title={`在资源管理器中打开：${currentPath}`}
+            className="hidden 2xl:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono text-[var(--ink-muted)] hover:text-blue-600 hover:bg-blue-500/[0.06] transition-colors cursor-pointer shrink-0"
+          >
+            <FolderOpen size={13} weight="duotone" className="text-amber-600" />
+            <span className="max-w-[220px] truncate">{currentPath}</span>
+          </button>
+        </div>
+
+        {/* Deep Search Box + Sort */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="relative flex items-center">
             <MagnifyingGlass
               size={14}
-              className="absolute left-2.5 text-[var(--ink-muted)] pointer-events-none"
+              className="absolute left-2.5 text-blue-600 dark:text-blue-400 pointer-events-none"
             />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => onChangeSearchQuery(e.target.value)}
-              placeholder="筛选当前目录文件..."
-              className="w-[180px] sm:w-[220px] pl-8 pr-7 py-1 rounded-lg text-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-blue-500/50 text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none transition-all"
+              placeholder="跨子文件夹深度搜索文件 / 脚本..."
+              className="w-[220px] sm:w-[270px] pl-8 pr-7 py-1 rounded-lg text-[12.5px] bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-blue-500 text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] outline-none transition-all shadow-2xs"
             />
             {searchQuery && (
               <button

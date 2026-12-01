@@ -3,16 +3,22 @@ import { motion } from 'motion/react';
 import {
   CaretDown,
   CaretRight,
-  ArrowSquareOut,
   FolderOpen,
   Trash,
-  Clock,
   Sparkle,
   FolderSimplePlus,
   DotsSixVertical,
+  Eye,
+  PencilSimple,
+  ArrowCounterClockwise,
 } from '@phosphor-icons/react';
-import type { CustomShelf, FileCategory, FileItem, WorkspaceScanResult } from '../types';
-import { FILE_CATEGORY_META, formatBytes, formatRelativeTime } from '../utils/format';
+import type { CustomShelf, FileCategory, FileItem, SmartTopic, WorkspaceScanResult } from '../types';
+import {
+  FILE_CATEGORY_META,
+  SMART_TOPIC_META,
+  formatBytes,
+  formatRelativeTime,
+} from '../utils/format';
 import { api } from '../api/client';
 import { FileTypeIcon } from './FileTypeIcon';
 
@@ -21,32 +27,46 @@ interface Props {
   items: FileItem[];
   selectedItemId: string | null;
   onSelectItem: (item: FileItem) => void;
-  onOpenItem: (item: FileItem) => void;
+  onEnterFolder: (item: FileItem) => void;
+  onOpenWorkbench: (item: FileItem) => void;
+  onOpenExternal: (item: FileItem) => void;
   onRevealItem: (item: FileItem) => void;
   onAssignShelf: (fileName: string, shelfId: string) => void;
   onDeleteShelf: (shelfId: string) => void;
-  onOpenOrganize: () => void;
+  onResetShelves: () => void;
+  onSmartClassify: () => void;
+  isClassifying: boolean;
   onCreateShelf: () => void;
 }
 
 interface ShelfBucket {
   id: string;
   name: string;
+  desc?: string;
   accent: string;
   isCustom: boolean;
-  category?: FileCategory;
   items: FileItem[];
   totalSize: number;
 }
 
-const DEFAULT_ORDER: FileCategory[] = [
-  'folders',
+const TOPIC_ORDER: SmartTopic[] = [
+  'scripts_docs',
+  'video_assets',
+  'design_ae',
+  'code_dev',
+  'packages_archive',
+  'shortcuts_tools',
+  'general',
+];
+
+const FORMAT_ORDER: FileCategory[] = [
   'documents',
+  'media',
   'images',
   'code',
-  'media',
   'archives',
   'shortcuts',
+  'folders',
   'others',
 ];
 
@@ -55,128 +75,188 @@ export function FileShelvesView({
   items,
   selectedItemId,
   onSelectItem,
-  onOpenItem,
+  onEnterFolder,
+  onOpenWorkbench,
+  onOpenExternal,
   onRevealItem,
   onAssignShelf,
   onDeleteShelf,
-  onOpenOrganize,
+  onResetShelves,
+  onSmartClassify,
+  isClassifying,
   onCreateShelf,
 }: Props) {
+  const [groupMode, setGroupMode] = useState<'topic' | 'format'>('topic');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [dragOverShelf, setDragOverShelf] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState<string | null>(null);
-  const [onlyStale, setOnlyStale] = useState(false);
+  const [activeTopicFilter, setActiveTopicFilter] = useState<string>('all');
 
-  const visibleItems = onlyStale ? items.filter((i) => !i.isDirectory && i.isStale) : items;
-
-  // Build shelves: custom shelves first, then populated default category shelves
-  const buckets: ShelfBucket[] = [];
+  const hasCustomShelves = scan.customShelves.length > 0;
   const customIds = new Set(scan.customShelves.map((s) => s.id));
 
-  for (const cs of scan.customShelves as CustomShelf[]) {
-    const bucketItems = visibleItems.filter((i) => i.shelfId === cs.id);
-    buckets.push({
-      id: cs.id,
-      name: cs.name,
-      accent: cs.accent,
-      isCustom: true,
-      items: bucketItems,
-      totalSize: bucketItems.reduce((a, b) => a + b.size, 0),
-    });
+  // Build shelves clearly!
+  const allBuckets: ShelfBucket[] = [];
+
+  if (groupMode === 'topic') {
+    for (const cs of scan.customShelves as CustomShelf[]) {
+      const bucketItems = items.filter((i) => i.shelfId === cs.id);
+      allBuckets.push({
+        id: cs.id,
+        name: cs.name,
+        accent: cs.accent,
+        isCustom: true,
+        items: bucketItems,
+        totalSize: bucketItems.reduce((a, b) => a + b.size, 0),
+      });
+    }
+
+    for (const topic of TOPIC_ORDER) {
+      const bucketItems = items.filter(
+        (i) => !customIds.has(i.shelfId) && (i.shelfId === topic || i.smartTopic === topic)
+      );
+      if (bucketItems.length === 0) continue;
+      const meta = SMART_TOPIC_META[topic];
+      allBuckets.push({
+        id: topic,
+        name: meta.label,
+        desc: meta.desc,
+        accent: meta.color,
+        isCustom: false,
+        items: bucketItems,
+        totalSize: bucketItems.reduce((a, b) => a + b.size, 0),
+      });
+    }
+  } else {
+    for (const cat of FORMAT_ORDER) {
+      const bucketItems = items.filter((i) => i.category === cat);
+      if (bucketItems.length === 0) continue;
+      const meta = FILE_CATEGORY_META[cat];
+      allBuckets.push({
+        id: cat,
+        name: meta.label,
+        accent: meta.color,
+        isCustom: false,
+        items: bucketItems,
+        totalSize: bucketItems.reduce((a, b) => a + b.size, 0),
+      });
+    }
   }
 
-  for (const cat of DEFAULT_ORDER) {
-    const bucketItems = visibleItems.filter((i) => !customIds.has(i.shelfId) && i.shelfId === cat);
-    if (bucketItems.length === 0) continue;
-    const meta = FILE_CATEGORY_META[cat];
-    buckets.push({
-      id: cat,
-      name: meta.label,
-      accent: meta.color,
-      isCustom: false,
-      category: cat,
-      items: bucketItems,
-      totalSize: bucketItems.reduce((a, b) => a + b.size, 0),
-    });
-  }
-
-  const totalBarSize = Math.max(1, scan.stats.totalSize);
-  const breakdownEntries = DEFAULT_ORDER.map((cat) => ({
-    cat,
-    meta: FILE_CATEGORY_META[cat],
-    ...(scan.stats.categoryBreakdown[cat] || { count: 0, size: 0 }),
-  })).filter((e) => e.count > 0);
+  const buckets =
+    activeTopicFilter === 'all'
+      ? allBuckets
+      : allBuckets.filter((b) => b.id === activeTopicFilter);
 
   return (
-    <div className="p-6 max-w-[1640px] mx-auto space-y-6">
-      {/* Compact Architectural Summary Strip */}
-      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-6">
-            <MetricPill label="总项目" value={String(scan.stats.totalItems)} sub={`${scan.stats.totalFolders} 文件夹 · ${scan.stats.totalFiles} 文件`} />
-            <div className="w-px h-8 bg-[var(--border-subtle)] hidden sm:block" />
-            <MetricPill label="可见占用" value={formatBytes(scan.stats.totalSize)} sub="当前目录层级" />
-            <div className="w-px h-8 bg-[var(--border-subtle)] hidden sm:block" />
+    <div className="p-6 max-w-[1640px] mx-auto space-y-5">
+      {/* Compact Classification Control Bar */}
+      <div className="surface-card rounded-2xl p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-5">
             <MetricPill
-              label="超 30 天未动"
-              value={String(scan.stats.staleCount)}
-              sub="可归档减负"
-              highlight={scan.stats.staleCount > 5}
+              label="当前目录"
+              value={String(scan.stats.totalItems)}
+              sub={`${scan.stats.totalFolders} 文件夹 · ${scan.stats.totalFiles} 文件`}
             />
+            <div className="w-px h-7 bg-[var(--border-subtle)] hidden sm:block" />
+            <MetricPill
+              label="智能主题数"
+              value={String(allBuckets.length)}
+              sub="文件夹与文件按业务主题自动聚合"
+            />
+            <div className="w-px h-7 bg-[var(--border-subtle)] hidden sm:block" />
+            <MetricPill label="可见体积" value={formatBytes(scan.stats.totalSize)} sub="点击文件夹可直接进入" />
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setOnlyStale((v) => !v)}
-              className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold border flex items-center gap-1.5 transition-all cursor-pointer ${
-                onlyStale
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
-                  : 'bg-[var(--bg-surface-muted)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-              }`}
-            >
-              <Clock size={14} weight="duotone" />
-              <span>{onlyStale ? '仅看沉淀文件' : '筛选30天未动'}</span>
-            </button>
-            {scan.stats.totalFiles > 6 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Group Mode Toggle */}
+            <div className="flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-[var(--border-subtle)]">
               <button
-                onClick={onOpenOrganize}
-                className="px-3 py-1.5 rounded-xl text-[12px] font-semibold bg-blue-600/10 text-blue-700 dark:text-blue-300 hover:bg-blue-600/16 border border-blue-600/20 flex items-center gap-1.5 transition-colors cursor-pointer"
+                onClick={() => {
+                  setGroupMode('topic');
+                  setActiveTopicFilter('all');
+                }}
+                className={`px-3 py-1 rounded-lg text-[12px] font-semibold cursor-pointer transition-colors ${
+                  groupMode === 'topic'
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
               >
-                <Sparkle size={14} weight="duotone" />
-                <span>一键归类 {scan.stats.totalFiles} 个散落文件</span>
+                按智能主题
+              </button>
+              <button
+                onClick={() => {
+                  setGroupMode('format');
+                  setActiveTopicFilter('all');
+                }}
+                className={`px-3 py-1 rounded-lg text-[12px] font-semibold cursor-pointer transition-colors ${
+                  groupMode === 'format'
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-2xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                按文件格式
+              </button>
+            </div>
+
+            {hasCustomShelves && (
+              <button
+                onClick={onResetShelves}
+                title="清除自定义/AI分组，恢复默认主题识别"
+                className="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowCounterClockwise size={13} />
+                <span>恢复默认</span>
               </button>
             )}
+
+            <button
+              disabled={isClassifying}
+              onClick={onSmartClassify}
+              className="px-3 py-1.5 rounded-xl bg-blue-600/10 hover:bg-blue-600/18 text-blue-700 dark:text-blue-300 border border-blue-600/20 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Sparkle size={14} weight="duotone" />
+              <span>{isClassifying ? '智能归类中...' : '一键智能重分类'}</span>
+            </button>
           </div>
         </div>
 
-        {/* Multi-segment visual composition bar */}
-        <div className="space-y-2">
-          <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-white/[0.06] overflow-hidden flex gap-[2px]">
-            {breakdownEntries.map((entry) => {
-              const pct = Math.max(2, (entry.size / totalBarSize) * 100);
+        {/* Interactive Topic Filter Pills */}
+        {allBuckets.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]">
+            <button
+              onClick={() => setActiveTopicFilter('all')}
+              className={`px-3 py-1 rounded-full text-[12px] font-semibold transition-all cursor-pointer ${
+                activeTopicFilter === 'all'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                  : 'bg-[var(--bg-surface-muted)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              全部分组 ({items.length})
+            </button>
+            {allBuckets.map((b) => {
+              const active = activeTopicFilter === b.id;
               return (
-                <div
-                  key={entry.cat}
-                  style={{ width: `${pct}%`, backgroundColor: entry.meta.color }}
-                  title={`${entry.meta.label}: ${entry.count} 项 (${formatBytes(entry.size)})`}
-                  className="h-full first:rounded-l-full last:rounded-r-full opacity-90 hover:opacity-100 transition-opacity"
-                />
+                <button
+                  key={b.id}
+                  onClick={() => setActiveTopicFilter(active ? 'all' : b.id)}
+                  className={`px-3 py-1 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950 border-transparent'
+                      : 'bg-[var(--bg-surface)] text-[var(--ink-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: b.accent }} />
+                  <span>{b.name}</span>
+                  <span className={`font-mono text-[11px] ${active ? 'opacity-75' : 'text-[var(--ink-muted)]'}`}>
+                    {b.items.length}
+                  </span>
+                </button>
               );
             })}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-[var(--ink-muted)]">
-            {breakdownEntries.map((entry) => (
-              <span key={entry.cat} className="inline-flex items-center gap-1.5">
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: entry.meta.color }}
-                />
-                <span className="font-medium text-[var(--ink-secondary)]">{entry.meta.label}</span>
-                <span className="font-mono">{entry.count}</span>
-              </span>
-            ))}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Empty State */}
@@ -185,17 +265,13 @@ export function FileShelvesView({
           <div className="w-14 h-14 rounded-2xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
             <FolderSimplePlus size={28} weight="duotone" />
           </div>
-          <div className="text-[16px] font-bold text-[var(--ink-primary)]">
-            {onlyStale ? '太棒了，没有超过 30 天未改动的沉淀文件' : '当前目录干净整洁'}
-          </div>
+          <div className="text-[16px] font-bold text-[var(--ink-primary)]">当前文件夹为空</div>
           <p className="text-[13px] text-[var(--ink-muted)] max-w-md mx-auto">
-            {onlyStale
-              ? '取消筛选即可查看全部桌面与文件夹内容。'
-              : '你可以新建收纳盒，或从左侧栏添加更多需要可视化整理的本地文件夹。'}
+            可点击顶部「新建文档」直接在此处创建并编辑文件，或使用上方搜索框检索其他目录。
           </p>
         </div>
       ) : (
-        /* Spatial Bento Shelves Grid */
+        /* Clear Semantic Topic Shelves */
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
           {buckets.map((shelf, idx) => {
             const isCollapsed = Boolean(collapsed[shelf.id]);
@@ -205,10 +281,11 @@ export function FileShelvesView({
               <motion.section
                 key={shelf.id}
                 layout
-                initial={{ opacity: 0, y: 12 }}
+                initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24, delay: Math.min(idx * 0.03, 0.2) }}
+                transition={{ duration: 0.22, delay: Math.min(idx * 0.025, 0.16) }}
                 onDragOver={(e) => {
+                  if (groupMode !== 'topic') return;
                   e.preventDefault();
                   if (dragOverShelf !== shelf.id) setDragOverShelf(shelf.id);
                 }}
@@ -216,12 +293,11 @@ export function FileShelvesView({
                   if (dragOverShelf === shelf.id) setDragOverShelf(null);
                 }}
                 onDrop={(e) => {
+                  if (groupMode !== 'topic') return;
                   e.preventDefault();
                   setDragOverShelf(null);
                   const fileName = e.dataTransfer.getData('text/deskcraft-file');
-                  if (fileName) {
-                    onAssignShelf(fileName, shelf.id);
-                  }
+                  if (fileName) onAssignShelf(fileName, shelf.id);
                   setDraggingFile(null);
                 }}
                 className={`surface-card rounded-2xl overflow-hidden transition-all ${
@@ -231,7 +307,7 @@ export function FileShelvesView({
                 }`}
               >
                 {/* Shelf Header */}
-                <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-[var(--bg-surface-muted)]/60">
+                <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-[var(--bg-surface-muted)]/60">
                   <button
                     onClick={() =>
                       setCollapsed((prev) => ({ ...prev, [shelf.id]: !prev[shelf.id] }))
@@ -242,28 +318,32 @@ export function FileShelvesView({
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: shelf.accent }}
                     />
-                    <span className="text-[14px] font-bold text-[var(--ink-primary)] truncate">
-                      {shelf.name}
-                    </span>
-                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-md bg-slate-200/70 dark:bg-white/10 text-[var(--ink-secondary)]">
-                      {shelf.items.length}
-                    </span>
-                    {shelf.isCustom && (
-                      <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                        自定义
-                      </span>
-                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[14px] font-bold text-[var(--ink-primary)] truncate">
+                          {shelf.name}
+                        </span>
+                        <span className="font-mono text-[11px] px-1.5 py-0 rounded-md bg-slate-200/75 dark:bg-white/10 text-[var(--ink-secondary)]">
+                          {shelf.items.length}
+                        </span>
+                      </div>
+                      {shelf.desc && (
+                        <div className="text-[11px] text-[var(--ink-muted)] truncate">
+                          {shelf.desc}
+                        </div>
+                      )}
+                    </div>
                   </button>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[11.5px] font-mono text-[var(--ink-muted)] mr-1">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-[11px] font-mono text-[var(--ink-muted)] mr-1">
                       {formatBytes(shelf.totalSize)}
                     </span>
                     {shelf.isCustom && (
                       <button
                         onClick={() => onDeleteShelf(shelf.id)}
-                        title="删除自定义收纳盒（不删除实际文件）"
-                        className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-rose-600 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        title="删除自定义分组（不删除真实文件）"
+                        className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash size={13} />
                       </button>
@@ -272,7 +352,7 @@ export function FileShelvesView({
                       onClick={() =>
                         setCollapsed((prev) => ({ ...prev, [shelf.id]: !prev[shelf.id] }))
                       }
-                      className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-black/5 dark:hover:bg-white/8 cursor-pointer"
+                      className="w-6 h-6 rounded-lg flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
                     >
                       {isCollapsed ? <CaretRight size={14} /> : <CaretDown size={14} />}
                     </button>
@@ -281,20 +361,26 @@ export function FileShelvesView({
 
                 {/* Shelf Body */}
                 {!isCollapsed && (
-                  <div className="p-2.5 max-h-[370px] overflow-y-auto space-y-1">
+                  <div className="p-2.5 max-h-[410px] overflow-y-auto space-y-1">
                     {shelf.items.length === 0 ? (
                       <div className="py-8 px-4 text-center rounded-xl border border-dashed border-[var(--border-strong)] text-[12px] text-[var(--ink-muted)]">
-                        拖拽任意文件卡片到此收纳盒中进行可视化分组
+                        拖拽任意文件夹或文件到此分组中
                       </div>
                     ) : (
                       shelf.items.map((item) => {
                         const selected = selectedItemId === item.id;
                         const isDragging = draggingFile === item.name;
+                        const canViewInline =
+                          item.canPreviewText ||
+                          item.canPreviewImage ||
+                          item.canPreviewVideo ||
+                          item.canPreviewAudio ||
+                          item.canPreviewPdf;
 
                         return (
                           <div
                             key={item.id}
-                            draggable
+                            draggable={groupMode === 'topic'}
                             onDragStart={(e) => {
                               e.dataTransfer.setData('text/deskcraft-file', item.name);
                               e.dataTransfer.effectAllowed = 'move';
@@ -304,8 +390,18 @@ export function FileShelvesView({
                               setDraggingFile(null);
                               setDragOverShelf(null);
                             }}
-                            onClick={() => onSelectItem(item)}
-                            onDoubleClick={() => onOpenItem(item)}
+                            onClick={() => {
+                              if (item.isDirectory) {
+                                onEnterFolder(item);
+                              } else {
+                                onSelectItem(item);
+                              }
+                            }}
+                            onDoubleClick={() => {
+                              if (item.isDirectory) onEnterFolder(item);
+                              else if (canViewInline) onOpenWorkbench(item);
+                              else onOpenExternal(item);
+                            }}
                             className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
                               selected
                                 ? 'bg-blue-600/[0.08] border-blue-500/40 shadow-2xs'
@@ -313,11 +409,10 @@ export function FileShelvesView({
                             } ${isDragging ? 'opacity-45 scale-[0.98]' : ''}`}
                           >
                             <DotsSixVertical
-                              size={13}
-                              className="shrink-0 text-[var(--ink-muted)] opacity-0 group-hover:opacity-60 transition-opacity cursor-grab"
+                              size={12}
+                              className="shrink-0 text-[var(--ink-muted)] opacity-0 group-hover:opacity-55 transition-opacity cursor-grab"
                             />
 
-                            {/* Thumbnail or File Icon */}
                             {item.canPreviewImage ? (
                               <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 border border-[var(--border-subtle)] bg-slate-100 dark:bg-white/5">
                                 <img
@@ -340,48 +435,63 @@ export function FileShelvesView({
                               </div>
                             )}
 
-                            {/* Name & Meta */}
+                            {/* Name & Content Hint */}
                             <div className="min-w-0 flex-1">
-                              <div className="text-[13px] font-medium text-[var(--ink-primary)] truncate">
-                                {item.name}
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[13px] font-semibold text-[var(--ink-primary)] truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                                  {item.name}
+                                </span>
+                                {item.isDirectory && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 shrink-0">
+                                    文件夹
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex items-center gap-2 text-[11px] text-[var(--ink-muted)] mt-0.5">
+                              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)] mt-0.5 truncate">
                                 <span className="font-mono">
                                   {item.isDirectory
-                                    ? `${item.childCount} 项`
+                                    ? item.summaryHint || `${item.childCount} 项`
                                     : formatBytes(item.size)}
                                 </span>
                                 <span>·</span>
                                 <span>{formatRelativeTime(item.mtimeMs)}</span>
-                                {item.isStale && !item.isDirectory && (
-                                  <span className="px-1.5 py-0 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 text-[10px] font-medium">
-                                    沉淀
-                                  </span>
-                                )}
                               </div>
                             </div>
 
-                            {/* Quick Hover Actions */}
-                            <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity shrink-0">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenItem(item);
-                                }}
-                                title="打开"
-                                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--ink-secondary)] hover:text-blue-600 hover:bg-blue-500/10 transition-colors cursor-pointer"
-                              >
-                                <ArrowSquareOut size={14} weight="bold" />
-                              </button>
+                            {/* Direct Action Pill */}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {item.isDirectory ? (
+                                <span className="opacity-65 group-hover:opacity-100 px-2 py-1 rounded-lg bg-slate-200/70 dark:bg-white/10 group-hover:bg-blue-600 group-hover:text-white text-[11px] font-semibold inline-flex items-center gap-0.5 transition-colors">
+                                  <span>进入</span>
+                                  <CaretRight size={11} weight="bold" />
+                                </span>
+                              ) : canViewInline ? (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenWorkbench(item);
+                                  }}
+                                  title={item.canPreviewText ? '在网页中查看并直接编辑' : '在网页中在线预览'}
+                                  className="opacity-0 group-hover:opacity-100 px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer"
+                                >
+                                  {item.canPreviewText ? (
+                                    <PencilSimple size={11} weight="bold" />
+                                  ) : (
+                                    <Eye size={11} weight="bold" />
+                                  )}
+                                  <span>{item.canPreviewText ? '编辑' : '预览'}</span>
+                                </button>
+                              ) : null}
+
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onRevealItem(item);
                                 }}
                                 title="在资源管理器中定位"
-                                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-black/6 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                                className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-black/6 dark:hover:bg-white/10 transition-all cursor-pointer"
                               >
-                                <FolderOpen size={14} />
+                                <FolderOpen size={13} />
                               </button>
                             </div>
                           </div>
@@ -395,16 +505,18 @@ export function FileShelvesView({
           })}
 
           {/* Create Custom Shelf Card */}
-          <button
-            onClick={onCreateShelf}
-            className="min-h-[150px] rounded-2xl border-2 border-dashed border-[var(--border-strong)] hover:border-blue-500/60 hover:bg-blue-500/[0.03] transition-all p-6 flex flex-col items-center justify-center gap-2 text-[var(--ink-muted)] hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer group"
-          >
-            <div className="w-10 h-10 rounded-xl bg-slate-200/70 dark:bg-white/8 group-hover:bg-blue-500/12 flex items-center justify-center transition-colors">
-              <FolderSimplePlus size={20} weight="duotone" />
-            </div>
-            <span className="text-[13.5px] font-semibold">新建自定义收纳盒</span>
-            <span className="text-[11.5px] opacity-80">支持拖拽归组并一键同步到真实文件夹</span>
-          </button>
+          {groupMode === 'topic' && activeTopicFilter === 'all' && (
+            <button
+              onClick={onCreateShelf}
+              className="min-h-[146px] rounded-2xl border-2 border-dashed border-[var(--border-strong)] hover:border-blue-500/60 hover:bg-blue-500/[0.03] transition-all p-6 flex flex-col items-center justify-center gap-2 text-[var(--ink-muted)] hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer group"
+            >
+              <div className="w-10 h-10 rounded-xl bg-slate-200/70 dark:bg-white/8 group-hover:bg-blue-500/12 flex items-center justify-center transition-colors">
+                <FolderSimplePlus size={20} weight="duotone" />
+              </div>
+              <span className="text-[13.5px] font-semibold">新建自定义主题盒</span>
+              <span className="text-[11.5px] opacity-80">支持将任意文件夹与文件拖拽归组</span>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -415,12 +527,10 @@ function MetricPill({
   label,
   value,
   sub,
-  highlight = false,
 }: {
   label: string;
   value: string;
   sub: string;
-  highlight?: boolean;
 }) {
   return (
     <div>
@@ -428,11 +538,7 @@ function MetricPill({
         {label}
       </div>
       <div className="flex items-baseline gap-2 mt-0.5">
-        <span
-          className={`text-[20px] font-bold font-mono tracking-tight ${
-            highlight ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--ink-primary)]'
-          }`}
-        >
+        <span className="text-[19px] font-bold font-mono tracking-tight text-[var(--ink-primary)]">
           {value}
         </span>
         <span className="text-[11.5px] text-[var(--ink-muted)]">{sub}</span>

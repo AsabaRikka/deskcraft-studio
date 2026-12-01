@@ -1,4 +1,4 @@
-import type { FileCategory, SoftwareCategory } from '../types';
+import type { FileCategory, SmartTopic, SoftwareCategory } from '../types';
 
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -121,6 +121,61 @@ export const FILE_CATEGORY_META: Record<
     color: '#64748B',
     bgSoft: 'rgba(100, 116, 139, 0.11)',
     order: 7,
+  },
+};
+
+export const SMART_TOPIC_META: Record<
+  SmartTopic,
+  { label: string; desc: string; color: string; bgSoft: string; order: number }
+> = {
+  scripts_docs: {
+    label: '文案与文档',
+    desc: '脚本文案、文档、笔记与表格',
+    color: '#2563EB',
+    bgSoft: 'rgba(37, 99, 235, 0.10)',
+    order: 0,
+  },
+  video_assets: {
+    label: '视频与买量素材',
+    desc: '成片、素材库、音频与录屏',
+    color: '#EA580C',
+    bgSoft: 'rgba(234, 88, 12, 0.10)',
+    order: 1,
+  },
+  design_ae: {
+    label: 'AE 工程与视觉设计',
+    desc: 'AE/PR 工程、九图、封面与设计图',
+    color: '#E11D48',
+    bgSoft: 'rgba(225, 29, 72, 0.10)',
+    order: 2,
+  },
+  code_dev: {
+    label: '代码与开发工程',
+    desc: '代码项目、脚本工具与配置',
+    color: '#059669',
+    bgSoft: 'rgba(5, 150, 105, 0.10)',
+    order: 3,
+  },
+  packages_archive: {
+    label: '安装包与归档',
+    desc: '压缩包、下载目录与备份归档',
+    color: '#0D9488',
+    bgSoft: 'rgba(13, 148, 136, 0.10)',
+    order: 4,
+  },
+  shortcuts_tools: {
+    label: '快捷方式与工具',
+    desc: '桌面快捷方式与网页入口',
+    color: '#0284C7',
+    bgSoft: 'rgba(2, 132, 199, 0.10)',
+    order: 5,
+  },
+  general: {
+    label: '通用资料与其他',
+    desc: '其他目录与未归类文件',
+    color: '#64748B',
+    bgSoft: 'rgba(100, 116, 139, 0.11)',
+    order: 6,
   },
 };
 
