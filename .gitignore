@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.deskcraft-data/
+data/
+*.local
+.env
+.env.*

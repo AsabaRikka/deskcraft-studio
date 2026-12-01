@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Curio 全平台书签与对话同步桥",
+  "version": "1.1.0",
+  "description": "Chrome/Edge 收藏夹实时双向同步，并支持一键采集 B站/小红书/抖音收藏与 Gemini/ChatGPT/MuseAI/豆包对话到 Curio",
+  "permissions": ["bookmarks", "alarms", "activeTab", "scripting"],
+  "host_permissions": [
+    "http://127.0.0.1:3001/*",
+    "http://localhost:3001/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Curio 全平台同步",
+    "default_popup": "popup.html"
+  }
+}

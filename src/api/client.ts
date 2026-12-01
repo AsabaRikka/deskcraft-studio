@@ -1,0 +1,226 @@
+import type {
+  WorkspaceEntry,
+  WorkspaceScanResult,
+  OrganizePreviewPlan,
+  SoftwareItem,
+  OrganizeMove,
+  ProcessScanResult,
+  ProcessDetails,
+  ProcessPriority,
+} from '../types';
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `请求失败 (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  bootstrap() {
+    return request<{
+      workspaces: WorkspaceEntry[];
+      knownPaths: { desktop: string; downloads: string; documents: string; pictures: string };
+      recentHistoryCount: number;
+    }>('/api/bootstrap');
+  },
+
+  addWorkspace(payload: { folderPath: string; name?: string; accent?: string; icon?: string }) {
+    return request<{ workspace: WorkspaceEntry; existed?: boolean }>('/api/workspaces', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  removeWorkspace(id: string) {
+    return request<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  scanWorkspace(id: string) {
+    return request<WorkspaceScanResult>(`/api/workspaces/${encodeURIComponent(id)}/scan`);
+  },
+
+  createShelf(workspaceId: string, payload: { name: string; accent: string }) {
+    return request<{ shelf: { id: string; name: string; accent: string } }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/shelves`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  deleteShelf(workspaceId: string, shelfId: string) {
+    return request<{ ok: boolean }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/shelves/${encodeURIComponent(shelfId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  assignFileShelf(workspaceId: string, fileName: string, shelfId: string) {
+    return request<{ ok: boolean }>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/assign-shelf`,
+      { method: 'POST', body: JSON.stringify({ fileName, shelfId }) }
+    );
+  },
+
+  previewOrganize(workspaceId: string, strategy: string) {
+    return request<OrganizePreviewPlan>(
+      `/api/workspaces/${encodeURIComponent(workspaceId)}/organize/preview`,
+      { method: 'POST', body: JSON.stringify({ strategy }) }
+    );
+  },
+
+  applyOrganize(workspaceId: string, moves: OrganizeMove[], label: string) {
+    return request<{
+      batch: { id: string; count: number } | null;
+      movedCount: number;
+      errors: { file: string; reason: string }[];
+    }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/organize/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ moves, label }),
+    });
+  },
+
+  undoOrganize(batchId: string) {
+    return request<{ restoredCount: number; errors: { file: string; reason: string }[] }>(
+      `/api/organize/undo/${encodeURIComponent(batchId)}`,
+      { method: 'POST' }
+    );
+  },
+
+  getFileImageUrl(filePath: string) {
+    return `/api/files/image?path=${encodeURIComponent(filePath)}`;
+  },
+
+  getFileText(filePath: string) {
+    return request<{ content: string; truncated: boolean }>(
+      `/api/files/text?path=${encodeURIComponent(filePath)}`
+    );
+  },
+
+  openPath(targetPath: string) {
+    return request<{ ok: boolean }>('/api/files/open', {
+      method: 'POST',
+      body: JSON.stringify({ targetPath }),
+    });
+  },
+
+  revealPath(targetPath: string) {
+    return request<{ ok: boolean }>('/api/files/reveal', {
+      method: 'POST',
+      body: JSON.stringify({ targetPath }),
+    });
+  },
+
+  createFolder(parentDir: string, name: string) {
+    return request<{ path: string; name: string }>('/api/files/mkdir', {
+      method: 'POST',
+      body: JSON.stringify({ parentDir, name }),
+    });
+  },
+
+  renameItem(itemPath: string, newName: string) {
+    return request<{ path: string; name: string }>('/api/files/rename', {
+      method: 'POST',
+      body: JSON.stringify({ itemPath, newName }),
+    });
+  },
+
+  moveItem(fromPath: string, toDir: string) {
+    return request<{ batch: { id: string }; dest: string }>('/api/files/move', {
+      method: 'POST',
+      body: JSON.stringify({ fromPath, toDir }),
+    });
+  },
+
+  pickFolder() {
+    return request<{ path: string | null }>('/api/dialog/pick-folder', { method: 'POST' });
+  },
+
+  pickExecutable() {
+    return request<{ path: string | null }>('/api/dialog/pick-executable', { method: 'POST' });
+  },
+
+  listSoftware(refresh = false) {
+    return request<{ apps: SoftwareItem[]; scannedAt: number }>(
+      `/api/software${refresh ? '?refresh=1' : ''}`
+    );
+  },
+
+  getSoftwareIconUrl(appId: string) {
+    return `/api/software/${encodeURIComponent(appId)}/icon`;
+  },
+
+  launchSoftware(appId: string) {
+    return request<{ ok: boolean }>(`/api/software/${encodeURIComponent(appId)}/launch`, {
+      method: 'POST',
+    });
+  },
+
+  uninstallSoftware(appId: string) {
+    return request<{ launched: boolean }>(`/api/software/${encodeURIComponent(appId)}/uninstall`, {
+      method: 'POST',
+    });
+  },
+
+  updateSoftwareMeta(
+    appId: string,
+    patch: Partial<Pick<SoftwareItem, 'pinned' | 'category' | 'note' | 'tags'>>
+  ) {
+    return request<{ ok: boolean }>(`/api/software/${encodeURIComponent(appId)}/meta`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  addCustomSoftware(payload: { name?: string; exePath: string; category?: string; note?: string }) {
+    return request<{ app: SoftwareItem }>('/api/software/custom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  removeCustomSoftware(appId: string) {
+    return request<{ ok: boolean }>(`/api/software/custom/${encodeURIComponent(appId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  listProcesses() {
+    return request<ProcessScanResult>('/api/processes');
+  },
+
+  getProcessIconUrl(exePath: string) {
+    return `/api/processes/icon?path=${encodeURIComponent(exePath)}`;
+  },
+
+  getProcessDetails(pid: number) {
+    return request<ProcessDetails>(`/api/processes/${pid}/details`);
+  },
+
+  killProcess(pid: number, includeTree = false) {
+    return request<{ killedPid: number; name: string }>(`/api/processes/${pid}/kill`, {
+      method: 'POST',
+      body: JSON.stringify({ includeTree }),
+    });
+  },
+
+  killProcessGroup(name: string) {
+    return request<{ killedImage: string }>('/api/processes/kill-group', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  setProcessPriority(pid: number, priority: ProcessPriority) {
+    return request<{ pid: number; priority: string }>(`/api/processes/${pid}/priority`, {
+      method: 'PATCH',
+      body: JSON.stringify({ priority }),
+    });
+  },
+};

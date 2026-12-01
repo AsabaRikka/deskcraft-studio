@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Curio 全平台同步</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 14px;
+        font-family: "PingFang SC", "Microsoft YaHei UI", -apple-system, sans-serif;
+        background: #fafafa;
+        color: #111214;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid rgba(17, 18, 20, 0.08);
+        border-radius: 14px;
+        padding: 13px;
+        margin-bottom: 10px;
+      }
+      .card:last-child {
+        margin-bottom: 0;
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .title {
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+      .badge {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #f3f4f6;
+        color: #5a606b;
+        white-space: nowrap;
+      }
+      .badge.online {
+        background: #eff6ff;
+        color: #2563eb;
+      }
+      .desc {
+        font-size: 12px;
+        color: #5a606b;
+        line-height: 1.5;
+        margin: 0 0 10px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      select {
+        width: 100%;
+        height: 32px;
+        padding: 0 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(17, 18, 20, 0.12);
+        background: #fafafa;
+        color: #111214;
+        font-size: 12px;
+        margin-bottom: 10px;
+      }
+      button,
+      a {
+        flex: 1;
+        height: 34px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 500;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        border: none;
+        padding: 0 12px;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .primary {
+        background: #111214;
+        color: #fff;
+      }
+      .accent {
+        background: #2563eb;
+        color: #fff;
+      }
+      .secondary {
+        background: #f3f4f6;
+        color: #111214;
+      }
+      .result {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        display: none;
+      }
+      .result.ok {
+        display: block;
+        background: #ecfdf5;
+        color: #065f46;
+      }
+      .result.err {
+        display: block;
+        background: #fef2f2;
+        color: #991b1b;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="head">
+        <span class="title">当前页面采集</span>
+        <span id="detectedTag" class="badge">识别中…</span>
+      </div>
+      <p class="desc">
+        打开 B站/小红书/抖音收藏夹，或 Gemini/ChatGPT/MuseAI/豆包对话页，一键把页面列表或对话收进 Curio。
+      </p>
+      <select id="platformSelect" aria-label="选择目标平台">
+        <option value="auto">自动识别当前网页平台</option>
+        <option value="bilibili">B站收藏夹</option>
+        <option value="xiaohongshu">小红书收藏</option>
+        <option value="douyin">抖音收藏夹</option>
+        <option value="gemini">Google Gemini 对话</option>
+        <option value="chatgpt">ChatGPT 对话</option>
+        <option value="muse">MuseAI 对话</option>
+        <option value="doubao">豆包对话</option>
+      </select>
+      <div class="row">
+        <button id="collectBtn" class="accent">同步当前页面到 Curio</button>
+      </div>
+      <div id="collectResult" class="result"></div>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <span class="title">浏览器书签双向桥</span>
+        <span id="status" class="badge">检测中…</span>
+      </div>
+      <p id="desc" class="desc">正在连接本地 Curio 服务 (127.0.0.1:3001)…</p>
+      <div class="row">
+        <button id="syncBtn" class="secondary">同步书签</button>
+        <a href="http://localhost:5173" target="_blank" class="primary">打开 Curio</a>
+      </div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>
