@@ -38,11 +38,15 @@ export function AddFolderModal({
 }: Props) {
   const [tab, setTab] = useState<'local' | 'remote'>('local');
 
-  // Local folder form
+  // Local folder form + inline instant drive/folder browser
   const [folderPath, setFolderPath] = useState('');
   const [name, setName] = useState('');
   const [accent, setAccent] = useState('#0D9488');
-  const [picking, setPicking] = useState(false);
+  const [showLocalBrowser, setShowLocalBrowser] = useState(false);
+  const [localBrowsePath, setLocalBrowsePath] = useState('');
+  const [localBrowseParent, setLocalBrowseParent] = useState('');
+  const [localFolders, setLocalFolders] = useState<{ name: string; path: string; isDrive?: boolean }[]>([]);
+  const [localBrowsing, setLocalBrowsing] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Remote host management & browser
@@ -68,6 +72,29 @@ export function AddFolderModal({
     { label: '我的文档', path: knownPaths.documents, accent: '#2563EB', icon: FileText },
     { label: '图片素材', path: knownPaths.pictures, accent: '#E11D48', icon: Image },
   ].filter((p) => Boolean(p.path));
+
+  useEffect(() => {
+    if (!showLocalBrowser) return;
+    let active = true;
+    setLocalBrowsing(true);
+    api
+      .browseLocal(localBrowsePath)
+      .then((res) => {
+        if (!active) return;
+        setLocalBrowseParent(res.parentPath || '');
+        setLocalFolders(res.folders || []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        onNotify('读取本机目录失败', (err as Error).message, 'error');
+      })
+      .finally(() => {
+        if (active) setLocalBrowsing(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showLocalBrowser, localBrowsePath, onNotify]);
 
   useEffect(() => {
     if (tab !== 'remote' || !selectedRemoteId || showNewRemoteForm) return;
@@ -185,20 +212,23 @@ export function AddFolderModal({
     }
   }
 
-  async function handleBrowseLocal() {
-    setPicking(true);
-    try {
-      const res = await api.pickFolder();
-      if (res.path) {
-        setFolderPath(res.path);
-        const seg = res.path.split(/[\\/]/).filter(Boolean).pop() || '';
-        if (!name) setName(seg);
+  function handleToggleLocalBrowser() {
+    setShowLocalBrowser((prev) => {
+      const next = !prev;
+      if (next && folderPath.trim()) {
+        setLocalBrowsePath(folderPath.trim());
+      } else if (next) {
+        setLocalBrowsePath('');
       }
-    } catch (err) {
-      onNotify('无法打开系统文件夹选择器', (err as Error).message, 'error');
-    } finally {
-      setPicking(false);
-    }
+      return next;
+    });
+  }
+
+  function handleSelectLocalFolder(selectedPath: string, suggestedName?: string) {
+    setFolderPath(selectedPath);
+    const seg = suggestedName || selectedPath.split(/[\\/]/).filter(Boolean).pop() || selectedPath;
+    if (!name.trim()) setName(seg);
+    setShowLocalBrowser(false);
   }
 
   async function handleSubmitLocal(e: React.FormEvent) {
@@ -332,13 +362,83 @@ export function AddFolderModal({
                   />
                   <button
                     type="button"
-                    disabled={picking}
-                    onClick={handleBrowseLocal}
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[12.5px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                    onClick={handleToggleLocalBrowser}
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[12.5px] font-semibold shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
                   >
-                    {picking ? '选择中...' : '浏览文件夹'}
+                    {showLocalBrowser ? '收起目录' : '浏览文件夹'}
                   </button>
                 </div>
+
+                {showLocalBrowser && (
+                  <div className="mt-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden shadow-xs">
+                    <div className="px-3 py-2 bg-[var(--bg-surface-muted)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {localBrowsePath && (
+                          <button
+                            type="button"
+                            onClick={() => setLocalBrowsePath(localBrowseParent)}
+                            className="w-6 h-6 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] cursor-pointer shrink-0"
+                          >
+                            <ArrowLeft size={13} weight="bold" />
+                          </button>
+                        )}
+                        <span className="text-[11.5px] font-mono text-[var(--ink-primary)] truncate">
+                          {localBrowsePath || '本机全部本地磁盘（点击进入）'}
+                        </span>
+                      </div>
+                      {localBrowsePath && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectLocalFolder(localBrowsePath)}
+                          className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                        >
+                          选定当前目录
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-[210px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                      {localBrowsing ? (
+                        <div className="py-8 text-center text-[12px] text-[var(--ink-muted)]">
+                          正在读取磁盘目录...
+                        </div>
+                      ) : localFolders.length === 0 ? (
+                        <div className="py-8 text-center text-[12px] text-[var(--ink-muted)]">
+                          此目录下无子文件夹，可点右上角「选定当前目录」
+                        </div>
+                      ) : (
+                        localFolders.map((f) => (
+                          <div
+                            key={f.path}
+                            onClick={() => setLocalBrowsePath(f.path)}
+                            className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer group"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {f.isDrive ? (
+                                <HardDrives size={16} weight="duotone" className="text-blue-600 shrink-0" />
+                              ) : (
+                                <FolderSimple size={16} weight="duotone" className="text-amber-600 shrink-0" />
+                              )}
+                              <span className="text-[12.5px] font-medium text-[var(--ink-primary)] truncate">
+                                {f.name}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectLocalFolder(f.path, f.isDrive ? f.name : f.name);
+                              }}
+                              className="opacity-0 group-hover:opacity-100 px-2.5 py-0.5 rounded-lg bg-blue-600/10 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white text-[11px] font-semibold transition-all cursor-pointer shrink-0"
+                            >
+                              选定
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">

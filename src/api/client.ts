@@ -266,6 +266,15 @@ export const api = {
     return request<{ path: string | null }>('/api/dialog/pick-folder', { method: 'POST' });
   },
 
+  browseLocal(targetPath = '') {
+    const qs = targetPath ? `?path=${encodeURIComponent(targetPath)}` : '';
+    return request<{
+      currentPath: string;
+      parentPath: string;
+      folders: { name: string; path: string; isDrive?: boolean }[];
+    }>(`/api/files/browse-local${qs}`);
+  },
+
   pickExecutable() {
     return request<{ path: string | null }>('/api/dialog/pick-executable', { method: 'POST' });
   },

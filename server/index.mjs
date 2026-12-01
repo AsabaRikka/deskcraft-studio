@@ -7,6 +7,7 @@ import { loadState, saveState, makeId } from './store.mjs';
 import { initCurioServices, registerCurioRoutes } from './curio/routes.js';
 import {
   getKnownWindowsPaths,
+  browseLocalDirectories,
   resolveWorkspaceRoot,
   scanWorkspace,
   smartClassifyDirectory,
@@ -668,6 +669,17 @@ app.post('/api/files/move', async (req, res) => {
     const { fromPath, toDir } = req.body || {};
     const result = await moveSingleItem(fromPath, toDir);
     res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Local Drive & Folder Browser (instant & reliable replacement for flaky WinForms popup)
+app.get('/api/files/browse-local', async (req, res) => {
+  try {
+    const targetPath = String(req.query.path || '');
+    const data = await browseLocalDirectories(targetPath);
+    res.json(data);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

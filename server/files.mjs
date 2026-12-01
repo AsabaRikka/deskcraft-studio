@@ -130,15 +130,18 @@ export async function getKnownWindowsPaths() {
     downloads: path.join(home, 'Downloads'),
     documents: path.join(home, 'Documents'),
     pictures: path.join(home, 'Pictures'),
+    drives: ['C:\\'],
   };
 
   try {
     const out = await runPowerShell(`
+      $drives = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\\\$' } | ForEach-Object { $_.Root })
       $obj = @{
         desktop = [Environment]::GetFolderPath('Desktop')
         documents = [Environment]::GetFolderPath('MyDocuments')
         pictures = [Environment]::GetFolderPath('MyPictures')
         downloads = (Join-Path $env:USERPROFILE 'Downloads')
+        drives = $drives
       }
       $obj | ConvertTo-Json -Compress
     `);
@@ -148,11 +151,50 @@ export async function getKnownWindowsPaths() {
       downloads: parsed.downloads && existsSync(parsed.downloads) ? parsed.downloads : fallback.downloads,
       documents: parsed.documents && existsSync(parsed.documents) ? parsed.documents : fallback.documents,
       pictures: parsed.pictures && existsSync(parsed.pictures) ? parsed.pictures : fallback.pictures,
+      drives: Array.isArray(parsed.drives) && parsed.drives.length > 0 ? parsed.drives : fallback.drives,
     };
   } catch {
     resolvedKnownPaths = fallback;
   }
   return resolvedKnownPaths;
+}
+
+export async function browseLocalDirectories(targetPath = '') {
+  const known = await getKnownWindowsPaths();
+  if (!targetPath) {
+    return {
+      currentPath: '',
+      parentPath: '',
+      folders: (known.drives || ['C:\\']).map((d) => ({
+        name: `本地磁盘 (${d.replace('\\', '')})`,
+        path: d,
+        isDrive: true,
+      })),
+    };
+  }
+
+  const resolved = path.resolve(targetPath);
+  const entries = await fs.readdir(resolved, { withFileTypes: true });
+  const folders = [];
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const lower = e.name.toLowerCase();
+    if (IGNORED_NAMES.has(lower) || lower.startsWith('$') || lower === 'system volume information') {
+      continue;
+    }
+    folders.push({
+      name: e.name,
+      path: path.join(resolved, e.name),
+      isDrive: false,
+    });
+  }
+  folders.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  const parent = path.dirname(resolved);
+  return {
+    currentPath: resolved,
+    parentPath: parent !== resolved ? parent : '',
+    folders,
+  };
 }
 
 export function classifyFile(name, isDirectory) {
