@@ -682,9 +682,12 @@ async function handleRequest(req, res) {
           mountDrive: urlObj.searchParams.get('mountDrive') || '',
         });
         addLog('BOOTSTRAP', 'install.ps1', 200, req.socket?.remoteAddress);
-        // Prepend UTF-8 BOM so Windows PowerShell 5.1 decodes Chinese paths/text cleanly!
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        return res.end('\uFEFF' + ps1);
+        // Wrap UTF-8 script in pure 7-bit ASCII Base64 loader so Windows PowerShell 5.1 `irm ... | iex`
+        // NEVER suffers from UTF-8 BOM `#` parse errors or ISO-8859-1 Chinese garbling!
+        const b64 = Buffer.from(ps1, 'utf8').toString('base64');
+        const asciiLoader = `$__s = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${b64}'))\r\nInvoke-Expression $__s\r\n`;
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=ascii' });
+        return res.end(asciiLoader);
       }
       if (pathname === '/bootstrap/mount-master.bat' && req.method === 'GET') {
         const drive = String(urlObj.searchParams.get('drive') || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';

@@ -221,16 +221,24 @@ try {
   Start-Sleep -Milliseconds 500
 } catch {}
 
-# 4. Download latest bundle files from Master PC
+# 4. Download latest bundle files from Master PC (explicit UTF-8 WebClient avoids PS 5.1 JSON mojibake!)
 Write-Host '[4/6] 正在从主电脑拉取最新节点程序...' -ForegroundColor Yellow
 $headers = @{ 'X-Agent-Token' = $masterToken }
-$manifest = Invoke-RestMethod -Uri "$masterBase/bootstrap/manifest.json" -Headers $headers -TimeoutSec 15
+$wc = New-Object System.Net.WebClient
+$wc.Encoding = [System.Text.Encoding]::UTF8
+$wc.Headers.Add('X-Agent-Token', $masterToken)
+$manifestRaw = $wc.DownloadString("$masterBase/bootstrap/manifest.json")
+$manifest = $manifestRaw | ConvertFrom-Json
 foreach ($f in $manifest.files) {
   $fileName = [string]$f.name
   $destPath = Join-Path $installDir $fileName
   $encName = [Uri]::EscapeDataString($fileName)
-  Invoke-WebRequest -Uri "$masterBase/bootstrap/file?name=$encName" -Headers $headers -OutFile $destPath -UseBasicParsing -TimeoutSec 20
+  $fileWc = New-Object System.Net.WebClient
+  $fileWc.Headers.Add('X-Agent-Token', $masterToken)
+  $fileWc.DownloadFile("$masterBase/bootstrap/file?name=$encName", $destPath)
+  $fileWc.Dispose()
 }
+$wc.Dispose()
 Write-Host "      已同步 $($manifest.fileCount) 个文件 (版本 $($manifest.version))" -ForegroundColor Green
 
 # 5. Write / merge agent-config.json (preserves existing token/name, adds master peer & updateSource)
