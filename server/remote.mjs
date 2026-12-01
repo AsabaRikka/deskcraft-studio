@@ -212,3 +212,42 @@ export function pipeRemoteStream(req, res, remoteHost, targetPath) {
     if (!res.headersSent) res.status(502).end();
   });
 }
+
+export function pipeRemoteTerminalExec(req, res, remoteHost, body) {
+  const targetUrl = new URL(`${buildAgentBaseUrl(remoteHost.host, remoteHost.port)}/agent/terminal/exec`);
+  const payload = Buffer.from(JSON.stringify(body || {}), 'utf8');
+
+  const upstreamReq = http.request(
+    {
+      hostname: targetUrl.hostname,
+      port: targetUrl.port,
+      path: targetUrl.pathname,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': payload.length,
+        'X-Agent-Token': remoteHost.token,
+      },
+    },
+    (upstreamRes) => {
+      res.writeHead(upstreamRes.statusCode || 200, {
+        'Content-Type': upstreamRes.headers['content-type'] || 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      upstreamRes.pipe(res);
+    }
+  );
+
+  upstreamReq.on('error', (err) => {
+    if (!res.headersSent) {
+      res.status(502).json({ error: `连接远程终端失败: ${err.message}` });
+    }
+  });
+
+  req.on('close', () => {
+    upstreamReq.destroy();
+  });
+
+  upstreamReq.write(payload);
+  upstreamReq.end();
+}

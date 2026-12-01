@@ -14,6 +14,7 @@ import {
   CaretRight,
   Sparkle,
   FilePlus,
+  TerminalWindow,
 } from '@phosphor-icons/react';
 import type { BreadcrumbSegment, FileViewMode, SortMode, WorkspaceEntry } from '../types';
 
@@ -35,6 +36,7 @@ interface TopBarProps {
   onSmartClassify: () => void;
   isClassifying: boolean;
   onCreateNewFile: () => void;
+  onOpenRemoteTerminal?: () => void;
   hasUndoHistory: boolean;
   onQuickUndo: () => void;
 }
@@ -63,6 +65,7 @@ export function TopBar({
   onSmartClassify,
   isClassifying,
   onCreateNewFile,
+  onOpenRemoteTerminal,
   hasUndoHistory,
   onQuickUndo,
 }: TopBarProps) {
@@ -115,6 +118,17 @@ export function TopBar({
 
         {/* Right: Primary Actions */}
         <div className="flex items-center gap-2 shrink-0">
+          {workspace.isRemote && onOpenRemoteTerminal && (
+            <button
+              onClick={onOpenRemoteTerminal}
+              title={`在 ${workspace.remoteHostName || '远程电脑'} 当前目录打开远程 PowerShell 终端`}
+              className="px-3 py-1.5 rounded-xl text-[12.5px] font-semibold bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700 text-white transition-all flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <TerminalWindow size={15} weight="duotone" />
+              <span>远程终端</span>
+            </button>
+          )}
+
           <button
             onClick={onCreateNewFile}
             title="在当前目录新建文本文档或脚本并立即编辑"

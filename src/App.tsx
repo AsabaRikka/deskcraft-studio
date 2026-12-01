@@ -31,6 +31,7 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { OrganizeModal } from './components/OrganizeModal';
 import { AddFolderModal } from './components/AddFolderModal';
 import { CreateShelfModal } from './components/CreateShelfModal';
+import { RemoteTerminalModal } from './components/RemoteTerminalModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastHost } from './components/ToastHost';
 import type { SuiteId } from './components/SuiteSwitcher';
@@ -89,6 +90,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   const [showOrganize, setShowOrganize] = useState(false);
   const [showCreateShelf, setShowCreateShelf] = useState(false);
   const [showCreateFile, setShowCreateFile] = useState(false);
+  const [remoteTerminalTarget, setRemoteTerminalTarget] = useState<{ hostId: string; cwd?: string } | null>(null);
   const [showCommand, setShowCommand] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -571,6 +573,15 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         onOpenCommandPalette={() => setShowCommand(true)}
         softwareCount={softwareApps.length}
         processCount={processData?.system.processCount || 0}
+        remoteHostCount={remoteHosts.length}
+        onOpenRemoteTerminal={() => {
+          if (remoteHosts[0]) {
+            setRemoteTerminalTarget({
+              hostId: activeWorkspace?.remoteHostId || remoteHosts[0].id,
+              cwd: activeWorkspace?.isRemote ? scan?.path || activeWorkspace.path : '',
+            });
+          }
+        }}
         activeStats={scan?.stats}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
@@ -634,6 +645,15 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                 onSmartClassify={handleSmartClassify}
                 isClassifying={classifying}
                 onCreateNewFile={() => setShowCreateFile(true)}
+                onOpenRemoteTerminal={
+                  activeWorkspace.remoteHostId
+                    ? () =>
+                        setRemoteTerminalTarget({
+                          hostId: activeWorkspace.remoteHostId!,
+                          cwd: scan?.path || activeWorkspace.path,
+                        })
+                    : undefined
+                }
                 hasUndoHistory={Boolean(scan && scan.history.length > 0)}
                 onQuickUndo={() => {
                   if (scan?.history[0]) handleUndo(scan.history[0].id);
@@ -857,6 +877,16 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             currentDir={scan.path}
             onClose={() => setShowCreateFile(false)}
             onCreate={handleCreateNewFile}
+          />
+        )}
+
+        {remoteTerminalTarget && remoteHosts.length > 0 && (
+          <RemoteTerminalModal
+            remoteHosts={remoteHosts}
+            initialHostId={remoteTerminalTarget.hostId}
+            initialCwd={remoteTerminalTarget.cwd}
+            onClose={() => setRemoteTerminalTarget(null)}
+            onNotify={(t, d, tone) => notify(t, d, tone)}
           />
         )}
 

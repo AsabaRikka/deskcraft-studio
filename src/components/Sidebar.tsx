@@ -12,6 +12,7 @@ import {
   Sparkle,
   Pulse,
   PlugsConnected,
+  TerminalWindow,
 } from '@phosphor-icons/react';
 import type { WorkspaceEntry } from '../types';
 import { formatBytes } from '../utils/format';
@@ -26,6 +27,8 @@ interface SidebarProps {
   onOpenCommandPalette: () => void;
   softwareCount: number;
   processCount: number;
+  remoteHostCount?: number;
+  onOpenRemoteTerminal?: () => void;
   activeStats?: {
     totalItems: number;
     totalSize: number;
@@ -46,6 +49,8 @@ export function Sidebar({
   onOpenCommandPalette,
   softwareCount,
   processCount,
+  remoteHostCount = 0,
+  onOpenRemoteTerminal,
   activeStats,
   theme,
   onToggleTheme,
@@ -223,6 +228,16 @@ export function Sidebar({
               label="运行进程管理"
               badge={processCount > 0 ? String(processCount) : undefined}
             />
+            {remoteHostCount > 0 && onOpenRemoteTerminal && (
+              <SidebarNavButton
+                active={false}
+                onClick={onOpenRemoteTerminal}
+                icon={<TerminalWindow size={18} weight="duotone" />}
+                accent="#0284C7"
+                label="跨机远程终端"
+                badge={String(remoteHostCount)}
+              />
+            )}
           </div>
         </div>
       </div>

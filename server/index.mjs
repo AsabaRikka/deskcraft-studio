@@ -54,6 +54,7 @@ import {
   smartClassifyRemoteWorkspace,
   deepSearchRemoteWorkspace,
   pipeRemoteStream,
+  pipeRemoteTerminalExec,
 } from './remote.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -199,6 +200,56 @@ app.get('/api/remotes/:id/browse', async (req, res) => {
     if (!remote) return res.status(404).json({ error: '远程节点不存在' });
     const targetPath = String(req.query.path || '');
     const data = await browseRemoteHost(remote, targetPath);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Remote Terminal (Remote-SSH style streaming shell) & Clipboard Sync Proxy
+app.post('/api/remotes/:id/terminal/exec', async (req, res) => {
+  try {
+    const remote = await getRemoteHostById(req.params.id);
+    if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+    pipeRemoteTerminalExec(req, res, remote, req.body || {});
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/remotes/:id/terminal/kill', async (req, res) => {
+  try {
+    const remote = await getRemoteHostById(req.params.id);
+    if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+    const result = await agentRequest(remote, '/agent/terminal/kill', {
+      method: 'POST',
+      body: req.body || {},
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/remotes/:id/clipboard', async (req, res) => {
+  try {
+    const remote = await getRemoteHostById(req.params.id);
+    if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+    const data = await agentRequest(remote, '/agent/clipboard');
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/remotes/:id/clipboard', async (req, res) => {
+  try {
+    const remote = await getRemoteHostById(req.params.id);
+    if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+    const data = await agentRequest(remote, '/agent/clipboard', {
+      method: 'POST',
+      body: req.body || {},
+    });
     res.json(data);
   } catch (err) {
     res.status(400).json({ error: err.message });

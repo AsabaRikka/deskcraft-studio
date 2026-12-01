@@ -67,6 +67,27 @@ export const api = {
     }>(`/api/remotes/${encodeURIComponent(id)}/browse${qs}`);
   },
 
+  killRemoteTerminal(id: string, sessionId: string) {
+    return request<{ ok: boolean; killed: boolean }>(
+      `/api/remotes/${encodeURIComponent(id)}/terminal/kill`,
+      { method: 'POST', body: JSON.stringify({ sessionId }) }
+    );
+  },
+
+  getRemoteClipboard(id: string) {
+    return request<{
+      enabled: boolean;
+      snapshot: { kind: string; preview: string; text?: string; from?: string; updatedAt?: number } | null;
+    }>(`/api/remotes/${encodeURIComponent(id)}/clipboard`);
+  },
+
+  pushRemoteClipboard(id: string, text: string) {
+    return request<{ ok: boolean; applied?: boolean }>(
+      `/api/remotes/${encodeURIComponent(id)}/clipboard`,
+      { method: 'POST', body: JSON.stringify({ kind: 'text', text, from: 'DeskCraft Web' }) }
+    );
+  },
+
   addWorkspace(payload: {
     folderPath: string;
     name?: string;
