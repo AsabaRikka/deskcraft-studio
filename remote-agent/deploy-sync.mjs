@@ -33,6 +33,8 @@ export function isAllowedSyncFile(fileName) {
   }
   const lower = fileName.toLowerCase();
   if (EXCLUDED_FILES.has(lower) || lower.endsWith('.tmp') || lower.endsWith('.log')) return false;
+  // Never sync generated per-host mount / bootstrap scripts back and forth!
+  if (fileName.startsWith('挂载') || fileName.startsWith('首次一键安装')) return false;
   const ext = path.extname(lower);
   return ALLOWED_SYNC_EXTS.has(ext);
 }
@@ -342,10 +344,17 @@ try {
 if ($mountDrive) {
   Write-Host "[附加] 正在把主电脑 $masterName 挂载为本机 $($mountDrive): 盘..." -ForegroundColor Cyan
   try {
-    $batPath = Join-Path $installDir "挂载主电脑_为$($mountDrive)盘.bat"
-    Invoke-WebRequest -Uri "$masterBase/bootstrap/mount-master.bat?drive=$mountDrive&t=$([Uri]::EscapeDataString($masterToken))" -OutFile $batPath -UseBasicParsing -TimeoutSec 10
-    Start-Process -FilePath 'cmd.exe' -ArgumentList "/c \`"$batPath\`""
-  } catch {}
+    $desktopDir = [Environment]::GetFolderPath('Desktop')
+    if (-not $desktopDir) { $desktopDir = $installDir }
+    $batPath = Join-Path $desktopDir "挂载主电脑_为$($mountDrive)盘.bat"
+    $mwc = New-Object System.Net.WebClient
+    $mwc.Headers.Add('X-Agent-Token', $masterToken)
+    $mwc.DownloadFile("$masterBase/bootstrap/mount-master.bat?drive=$mountDrive", $batPath)
+    $mwc.Dispose()
+    Start-Process -FilePath 'cmd.exe' -ArgumentList "/c \`"$batPath\`"" -Wait
+  } catch {
+    Write-Host "      自动挂载提示：$($_.Exception.Message)" -ForegroundColor DarkYellow
+  }
 }
 
 Write-Host ''

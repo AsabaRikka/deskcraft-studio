@@ -51,49 +51,64 @@ export function checkWebDavAuth(req, expectedToken) {
 export function buildMountBatScript({ nodeName, host, port, token, driveLetter = 'Y' }) {
   const drive = String(driveLetter || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
   const davUrl = `http://${host}:${port}/dav`;
-  return `@echo off
-chcp 65001 >nul
-title 挂载远程电脑 ${nodeName} 为 ${drive}: 盘
+  const uncUrl = `\\\\${host}@${port}\\DavWWWRoot\\dav`;
 
-echo ============================================================
-echo   拾境 DeskCraft · 远程电脑资源管理器一键挂载工具
-echo   目标节点: ${nodeName}  (${davUrl})
-echo   目标盘符: ${drive}:\\
-echo ============================================================
-echo.
+  // Pre-encode elevated WebClient setup script in UTF-16LE Base64 -> ZERO cmd.exe quote-escaping bugs!
+  const elevatePs = [
+    "$p = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters'",
+    "Set-ItemProperty -Path $p -Name BasicAuthLevel -Value 2 -Type DWord",
+    "Set-ItemProperty -Path $p -Name FileSizeLimitInBytes -Value 4294967295 -Type DWord",
+    "Set-Service -Name WebClient -StartupType Automatic",
+    "Restart-Service -Name WebClient -Force",
+  ].join('; ');
+  const elevateB64 = Buffer.from(elevatePs, 'utf16le').toString('base64');
 
-:: 检查 Windows WebClient 是否已开启 HTTP BasicAuth 与 4GB 单文件上限
-for /f "tokens=3" %%a in ('reg query "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters" /v BasicAuthLevel 2^>nul ^| find "BasicAuthLevel"') do set AUTH_LVL=%%a
-if /i not "%AUTH_LVL%"=="0x2" (
-  echo [1/2] 首次使用需开启 Windows WebClient 局域网/Tailscale HTTP 挂载支持...
-  echo       请在弹出的管理员授权窗口中点击「是」（仅需一次）
-  powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -Command \"Set-ItemProperty -Path HKLM:\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters -Name BasicAuthLevel -Value 2 -Type DWord; Set-ItemProperty -Path HKLM:\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters -Name FileSizeLimitInBytes -Value 4294967295 -Type DWord; Set-Service -Name WebClient -StartupType Automatic; Restart-Service -Name WebClient -Force\"'"
-) else (
-  sc query WebClient | find "RUNNING" >nul 2>nul
-  if errorlevel 1 (
-    powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -Command \"Set-Service -Name WebClient -StartupType Automatic; Start-Service -Name WebClient\"'"
-  )
-)
-
-echo [2/2] 正在将 ${nodeName} 挂载为本地资源管理器 ${drive}: 盘...
-net use ${drive}: /delete /y >nul 2>nul
-net use ${drive}: "${davUrl}" /user:deskcraft "${token}" /persistent:yes
-if errorlevel 1 (
-  echo.
-  echo [挂载失败] 请检查：
-  echo   1. 对方电脑 ${nodeName} 的拾境远程节点已运行且开启了 WebDAV 服务
-  echo   2. 两台电脑 Tailscale 或局域网连通（可 ping ${host}）
-  echo   3. 若刚刚首次启用 WebClient，请再双击本脚本重试一次
-  pause
-  exit /b 1
-)
-
-echo.
-echo [成功] 已挂载 ${nodeName} 为 ${drive}:\\，正在打开文件资源管理器...
-start "" explorer.exe ${drive}:\\
-timeout /t 2 >nul
-exit /b 0
-`;
+  const lines = [
+    '@echo off',
+    'chcp 65001 >nul',
+    `title Mount ${nodeName} as ${drive}: Drive`,
+    'echo ============================================================',
+    'echo   DeskCraft Remote Drive Mount Tool (WebDAV)',
+    `echo   Target Node : ${nodeName}`,
+    `echo   WebDAV URL  : ${davUrl}`,
+    `echo   Local Drive : ${drive}:\\`,
+    'echo ============================================================',
+    'echo.',
+    'set "NEED_ELEVATE=0"',
+    'set "AUTH_LVL="',
+    'for /f "tokens=3" %%a in (\'reg query "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters" /v BasicAuthLevel 2^>nul ^| find "BasicAuthLevel"\') do set "AUTH_LVL=%%a"',
+    'if /i not "%AUTH_LVL%"=="0x2" set "NEED_ELEVATE=1"',
+    'sc query WebClient | find "RUNNING" >nul 2>nul',
+    'if errorlevel 1 set "NEED_ELEVATE=1"',
+    'if "%NEED_ELEVATE%"=="1" (',
+    '  echo [1/2] Enabling Windows WebClient BasicAuth and starting service...',
+    '  echo       Please click YES in the UAC administrator prompt ^(one-time only^).',
+    `  powershell -NoProfile -Command "Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile -EncodedCommand ${elevateB64}'"`,
+    '  timeout /t 2 /nobreak >nul',
+    ')',
+    `echo [2/2] Mounting ${nodeName} to ${drive}:\\ ...`,
+    `net use ${drive}: /delete /y >nul 2>nul`,
+    `net use ${drive}: "${davUrl}" "${token}" /user:deskcraft /persistent:yes`,
+    'if errorlevel 1 (',
+    '  echo   Retrying with UNC DavWWWRoot syntax...',
+    `  net use ${drive}: "${uncUrl}" "${token}" /user:deskcraft /persistent:yes`,
+    ')',
+    'if errorlevel 1 (',
+    '  echo.',
+    '  echo [FAILED] Could not mount drive. Please verify:',
+    `  echo   1. WebClient service is RUNNING and BasicAuthLevel=2`,
+    `  echo   2. Target node ${nodeName} is online at ${host}:${port}`,
+    '  pause',
+    '  exit /b 1',
+    ')',
+    'echo.',
+    `echo [OK] Mounted ${nodeName} as ${drive}:\\! Opening Windows Explorer...`,
+    `start "" explorer.exe ${drive}:\\`,
+    'timeout /t 2 /nobreak >nul',
+    'exit /b 0',
+    '',
+  ];
+  return lines.join('\r\n');
 }
 
 export function createWebDavHandler({ getConfig, getSystemInfo, onLog }) {

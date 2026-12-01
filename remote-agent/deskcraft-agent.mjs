@@ -628,6 +628,25 @@ async function handleRequest(req, res) {
     return handleWebDav(req, res, urlObj);
   }
 
+  // Windows WebClient (mrxdav.sys) probes `OPTIONS /` (and occasionally `PROPFIND /`) before mounting `/dav`!
+  if (req.method === 'OPTIONS') {
+    const headers = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Agent-Token',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    };
+    if (config.webdavEnabled) {
+      headers.DAV = '1, 2';
+      headers['MS-Author-Via'] = 'DAV';
+      headers.Allow = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK';
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': '0' });
+    return res.end();
+  }
+  if (pathname === '/' && req.method === 'PROPFIND' && config.webdavEnabled) {
+    return handleWebDav(req, res, new URL('/dav/', `http://${req.headers.host || '127.0.0.1'}`));
+  }
+
   // Live Bootstrap & Auto-Update Distribution Endpoints (/bootstrap/*, Token Authenticated)
   if (pathname.startsWith('/bootstrap/')) {
     const tQuery = urlObj.searchParams.get('t') || urlObj.searchParams.get('token') || '';
