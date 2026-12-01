@@ -141,7 +141,15 @@ const clipboardBridge = createClipboardBridge({
   getConfig: () => config,
   onLog: addLog,
 });
-clipboardBridge.start();
+
+let cachedSmbStatus = { ready: false, userExists: false, shares: [] };
+let cachedSmbStatusAt = 0;
+async function getCachedSmbStatus(force = false) {
+  if (!force && Date.now() - cachedSmbStatusAt < 30000) return cachedSmbStatus;
+  cachedSmbStatus = await getLocalSmbShares();
+  cachedSmbStatusAt = Date.now();
+  return cachedSmbStatus;
+}
 
 const handleWebDav = createWebDavHandler({
   getConfig: () => config,
@@ -769,7 +777,7 @@ async function handleRequest(req, res) {
         const sys = await getSystemPathsAndDrives();
         const autoStart = await getAutoStartStatus();
         const manifest = await buildBundleManifest(__dirname);
-        const smbStatus = await getLocalSmbShares();
+        const smbStatus = await getCachedSmbStatus(false);
         const safeConfig = { ...config, smbPassword: config.smbPassword ? '********' : '' };
         return sendJson(res, 200, {
           config: safeConfig,
@@ -792,6 +800,7 @@ async function handleRequest(req, res) {
           getConfig: () => config,
           saveConfig: async (next) => { config = await saveConfig(next); return config; },
         });
+        await getCachedSmbStatus(true);
         addLog('SMB-ON', result.shares.map((s) => s.share).join(','), 200, '127.0.0.1');
         return sendJson(res, 200, result);
       }
@@ -800,6 +809,7 @@ async function handleRequest(req, res) {
           getConfig: () => config,
           saveConfig: async (next) => { config = await saveConfig(next); return config; },
         });
+        await getCachedSmbStatus(true);
         addLog('SMB-OFF', 'DC_*', 200, '127.0.0.1');
         return sendJson(res, 200, result);
       }
@@ -1418,13 +1428,17 @@ function startHttpListener(retryCount = 0) {
     try { socket.setNoDelay(true); } catch {}
   });
   server.on('error', (err) => {
-    if (err?.code === 'EADDRINUSE' && retryCount < 8) {
-      setTimeout(() => startHttpListener(retryCount + 1), 650);
+    if (err?.code === 'EADDRINUSE' && retryCount < 6) {
+      setTimeout(() => startHttpListener(retryCount + 1), 500);
     } else {
-      console.error('[DeskCraft Remote Agent] listen error:', err.message);
+      console.error('[DeskCraft Remote Agent] fatal listen error:', err.message);
+      process.exit(1);
     }
   });
   server.listen(config.port, config.bindHost, () => {
+    clipboardBridge.start();
+    // Warm SMB status cache asynchronously so first /panel-api/status is instant!
+    getCachedSmbStatus(true).catch(() => {});
     console.log(`[DeskCraft Remote Agent] "${config.nodeName}" listening on http://${config.bindHost}:${config.port}`);
     console.log(`[DeskCraft Control Panel] http://127.0.0.1:${config.port}/panel`);
   });

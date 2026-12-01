@@ -88,6 +88,13 @@ function Resolve-NodeExe {
 }
 
 function Start-AgentProcess {
+  # Clear any stray orphan deskcraft-agent.mjs so port never collides with a zombie!
+  try {
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+      $_.CommandLine -like '*deskcraft-agent.mjs*'
+    } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 150
+  } catch {}
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = Resolve-NodeExe
   $psi.Arguments = "`"$agentScript`""
@@ -97,6 +104,18 @@ function Start-AgentProcess {
   $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
   $psi.EnvironmentVariables['DESKCRAFT_TRAY_PID'] = [string]$PID
   return [System.Diagnostics.Process]::Start($psi)
+}
+
+function Test-LocalPortAlive {
+  $port = Get-AgentPort
+  try {
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    $ar = $tcp.BeginConnect('127.0.0.1', $port, $null, $null)
+    $ok = $ar.AsyncWaitHandle.WaitOne(250, $false)
+    if ($ok -and $tcp.Connected) { $tcp.Close(); return $true }
+    $tcp.Close()
+  } catch {}
+  return $false
 }
 
 function New-TrayIcon {
@@ -539,7 +558,8 @@ $btnEnableSmbQuick.Add_Click({
     Refresh-PanelData
     Show-Feedback "✓ $($r.message)"
   } else {
-    Show-Feedback '开启 SMB 共享失败或取消了管理员授权' $true
+    $msg = if ($r -and $r.error) { [string]$r.error } else { '开启 SMB 共享失败或取消了管理员授权' }
+    Show-Feedback $msg $true
   }
 })
 $cardClip.Controls.Add($btnEnableSmbQuick)
@@ -1024,12 +1044,22 @@ $notifyIcon.Add_MouseClick({
   }
 })
 
-# Auto-heal Watchdog: if Node engine ever exits unexpectedly, respawn it silently within 4s!
+# Auto-heal Watchdog: checks BOTH process existence AND local port reachability!
+$script:unhealthyTicks = 0
 $watchdog = New-Object System.Windows.Forms.Timer
 $watchdog.Interval = 4000
 $watchdog.Add_Tick({
-  if (-not $script:nodeProc -or $script:nodeProc.HasExited) {
+  $alive = ($script:nodeProc -and -not $script:nodeProc.HasExited -and (Test-LocalPortAlive))
+  if ($alive) {
+    $script:unhealthyTicks = 0
+    return
+  }
+  $script:unhealthyTicks++
+  if (-not $script:nodeProc -or $script:nodeProc.HasExited -or $script:unhealthyTicks -ge 2) {
+    $script:unhealthyTicks = 0
+    try { if ($script:nodeProc -and -not $script:nodeProc.HasExited) { $script:nodeProc.Kill() } } catch {}
     try { $script:nodeProc = Start-AgentProcess } catch {}
+    Start-Sleep -Milliseconds 600
     if ($form.Visible) { Refresh-PanelData }
   }
 })
