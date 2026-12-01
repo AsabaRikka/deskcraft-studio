@@ -276,8 +276,8 @@ export function renderPanelHtml() {
         addrs.push({ tag: '局域网 ' + l.iface, isTs: false, val: l.ip + ':' + st.config.port });
       }
       document.getElementById('addrList').innerHTML = addrs.map(a =>
-        '<div class="addr-item"><div><span class="tag ' + (a.isTs ? 'tag-ts' : '') + '">' + a.tag + '</span> <span class="mono" style="margin-left:6px;">' + a.val + '</span></div>' +
-        '<button class="btn" style="padding:4px 9px;font-size:11.5px;" onclick="copyText(\\'' + a.val + '\\', \\'已复制地址\\')">复制</button></div>'
+        '<div class="addr-item"><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="tag ' + (a.isTs ? 'tag-ts' : '') + '">' + a.tag + '</span><span class="mono" style="white-space:nowrap;">' + a.val + '</span></div>' +
+        '<button class="btn" style="padding:4px 9px;font-size:11.5px;flex-shrink:0;" onclick="copyText(\\'' + a.val + '\\', \\'已复制地址\\')">复制</button></div>'
       ).join('');
 
       const logs = st.logs || [];
