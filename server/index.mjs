@@ -4,7 +4,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadState, saveState, makeId } from './store.mjs';
-import { initCurioServices, registerCurioRoutes } from './curio/index.js';
+import { initCurioServices, registerCurioRoutes } from './curio/routes.js';
 import {
   getKnownWindowsPaths,
   resolveWorkspaceRoot,
@@ -48,7 +48,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-const PORT = Number(process.env.API_PORT || process.env.PORT || 3847);
+const PORT = Number(process.env.API_PORT || process.env.PORT || 3001);
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
@@ -527,16 +527,10 @@ app.patch('/api/processes/:pid/priority', async (req, res) => {
   }
 });
 
-// Serve built multi-entry frontend in production (/, /deskcraft.html, /curio.html)
+// Serve built single-entry frontend in production
 const distDir = path.resolve(__dirname, '../dist');
 if (existsSync(distDir)) {
   app.use(express.static(distDir));
-  app.get('/deskcraft', (_req, res) => {
-    res.sendFile(path.join(distDir, 'deskcraft.html'));
-  });
-  app.get('/curio', (_req, res) => {
-    res.sendFile(path.join(distDir, 'curio.html'));
-  });
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
     res.sendFile(path.join(distDir, 'index.html'));

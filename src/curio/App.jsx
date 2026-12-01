@@ -29,7 +29,7 @@ import { CalendarWorkspace } from './components/CalendarWorkspace.jsx';
 import { EmptyState } from './components/EmptyState.jsx';
 import { getPlatformMeta } from './components/platformMeta.js';
 
-export default function App({ sectionMode, onSwitchSuite, isStandalone } = {}) {
+export default function App({ sectionMode, onSwitchSuite } = {}) {
   const [bookmarks, setBookmarks] = useState([]);
   const [stats, setStats] = useState(null);
   const [syncStatus, setSyncStatus] = useState(null);
@@ -85,23 +85,12 @@ export default function App({ sectionMode, onSwitchSuite, isStandalone } = {}) {
 
   const handleSuiteSwitch = useCallback(
     (target) => {
-      if (onSwitchSuite) {
-        if (target === 'workspace') {
-          setWorkspaceModeState((prev) => (prev === 'gallery' ? lastWorkspaceTool : prev));
-        } else if (target === 'gallery') {
-          setWorkspaceModeState('gallery');
-        }
-        onSwitchSuite(target);
-        return;
-      }
-      // Standalone /curio.html mode: switch workspace <-> gallery in-place, navigate for deskcraft
-      if (target === 'deskcraft') {
-        window.location.href = '/deskcraft.html';
-      } else if (target === 'workspace') {
+      if (target === 'workspace') {
         setWorkspaceModeState((prev) => (prev === 'gallery' ? lastWorkspaceTool : prev));
       } else if (target === 'gallery') {
         setWorkspaceModeState('gallery');
       }
+      onSwitchSuite?.(target);
     },
     [onSwitchSuite, lastWorkspaceTool]
   );

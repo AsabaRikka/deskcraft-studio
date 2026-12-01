@@ -23,15 +23,7 @@ export function SuiteSwitcher({
 
   function handleSelect(target: SuiteId) {
     if (target === activeSuite) return;
-    if (onSwitchSuite) {
-      onSwitchSuite(target);
-    } else if (target === 'deskcraft') {
-      window.location.href = '/deskcraft.html';
-    } else if (target === 'gallery') {
-      window.location.href = '/curio.html';
-    } else {
-      window.location.href = '/?app=workspace';
-    }
+    onSwitchSuite?.(target);
   }
 
   return (
