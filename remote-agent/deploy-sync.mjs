@@ -305,7 +305,31 @@ Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
 
 Write-Host '[5/6] 已写入配置并开启开机后台静默自启，正在启动托盘节点...' -ForegroundColor Yellow
 Start-Process -FilePath 'wscript.exe' -ArgumentList "\`"$vbsPath\`"" -WorkingDirectory $installDir
-Start-Sleep -Milliseconds 1800
+Start-Sleep -Milliseconds 2200
+
+# 5.5 Optional one-time SMB High-Speed Full-Disk Sharing setup (real capacity + bypasses Clash proxy!)
+$smbReady = $false
+$smbUser = 'DeskCraftSMB'
+$smbPassword = ''
+$smbShares = @()
+if ($mountDrive) {
+  Write-Host '[5.5/6] 正在开启本机 SMB 极速整盘共享（如需授权请在弹出窗口点「是」）...' -ForegroundColor Cyan
+  try {
+    $smbEn = Invoke-RestMethod -Uri "http://127.0.0.1:$finalPort/panel-api/smb-enable" -Method POST -ContentType 'application/json' -Body '{}' -TimeoutSec 90
+    if ($smbEn -and $smbEn.ok) {
+      $smbInfoLocal = Invoke-RestMethod -Uri "http://127.0.0.1:$finalPort/agent/smb-info" -Headers @{ 'X-Agent-Token' = $finalToken } -TimeoutSec 10
+      if ($smbInfoLocal -and $smbInfoLocal.ready) {
+        $smbReady = $true
+        $smbUser = [string]$smbInfoLocal.smbUser
+        $smbPassword = [string]$smbInfoLocal.smbPassword
+        $smbShares = @($smbInfoLocal.shares)
+        Write-Host "      ✓ 本机 SMB 整盘共享已就绪：$((($smbShares | ForEach-Object { $_.letter + ':' }) -join ' / '))" -ForegroundColor Green
+      }
+    }
+  } catch {
+    Write-Host "      SMB 共享暂未开启（稍后可在托盘面板一键开启）：$($_.Exception.Message)" -ForegroundColor DarkYellow
+  }
+}
 
 # 6. Detect own Tailscale / LAN IP and callback Master PC to complete mutual connection!
 $myIp = ''
@@ -332,28 +356,44 @@ $callbackBody = @{
   token = $finalToken
   installDir = $installDir
   bundleVersion = $manifest.version
-} | ConvertTo-Json -Compress
+  smbReady = $smbReady
+  smbUser = $smbUser
+  smbPassword = $smbPassword
+  smbShares = $smbShares
+} | ConvertTo-Json -Depth 5 -Compress
 
 try {
   Invoke-RestMethod -Uri "$masterBase/agent/pair-callback" -Method POST -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($callbackBody)) -TimeoutSec 10 | Out-Null
-  Write-Host "[6/6] ✓ 已自动回连主电脑 $masterName，双向文件/剪贴板/终端/Y盘已全部打通！" -ForegroundColor Green
+  Write-Host "[6/6] ✓ 已自动回连主电脑 $masterName，双向文件/剪贴板/终端/盘符已全部打通！" -ForegroundColor Green
 } catch {
   Write-Host "[6/6] 节点已启动，回连通知失败（可手动粘贴连接串）：$($_.Exception.Message)" -ForegroundColor DarkYellow
 }
 
 if ($mountDrive) {
-  Write-Host "[附加] 正在把主电脑 $masterName 挂载为本机 $($mountDrive): 盘..." -ForegroundColor Cyan
+  Write-Host "[附加] 正在优先通过 SMB 3.1.1 极速挂载主电脑 $masterName 的全部硬盘..." -ForegroundColor Cyan
+  $smbMounted = $false
   try {
-    $desktopDir = [Environment]::GetFolderPath('Desktop')
-    if (-not $desktopDir) { $desktopDir = $installDir }
-    $batPath = Join-Path $desktopDir "挂载主电脑_为$($mountDrive)盘.bat"
-    $mwc = New-Object System.Net.WebClient
-    $mwc.Headers.Add('X-Agent-Token', $masterToken)
-    $mwc.DownloadFile("$masterBase/bootstrap/mount-master.bat?drive=$mountDrive", $batPath)
-    $mwc.Dispose()
-    Start-Process -FilePath 'cmd.exe' -ArgumentList "/c \`"$batPath\`"" -Wait
-  } catch {
-    Write-Host "      自动挂载提示：$($_.Exception.Message)" -ForegroundColor DarkYellow
+    $mBody = @{ host = $masterHost; autoEnablePeer = $false; mutual = $false } | ConvertTo-Json -Compress
+    $mRes = Invoke-RestMethod -Uri "http://127.0.0.1:$finalPort/panel-api/mount-peer-smb" -Method POST -ContentType 'application/json' -Body $mBody -TimeoutSec 35
+    if ($mRes -and $mRes.ok) {
+      $smbMounted = $true
+      Write-Host "      ✓ $($mRes.message)" -ForegroundColor Green
+    }
+  } catch {}
+  if (-not $smbMounted) {
+    Write-Host "      主电脑尚未开启 SMB 共享，自动回退为 WebDAV 挂载 $($mountDrive): 盘..." -ForegroundColor DarkYellow
+    try {
+      $desktopDir = [Environment]::GetFolderPath('Desktop')
+      if (-not $desktopDir) { $desktopDir = $installDir }
+      $batPath = Join-Path $desktopDir "挂载主电脑_为$($mountDrive)盘.bat"
+      $mwc = New-Object System.Net.WebClient
+      $mwc.Headers.Add('X-Agent-Token', $masterToken)
+      $mwc.DownloadFile("$masterBase/bootstrap/mount-master.bat?drive=$mountDrive", $batPath)
+      $mwc.Dispose()
+      Start-Process -FilePath 'cmd.exe' -ArgumentList "/c \`"$batPath\`"" -Wait
+    } catch {
+      Write-Host "      自动挂载提示：$($_.Exception.Message)" -ForegroundColor DarkYellow
+    }
   }
 }
 

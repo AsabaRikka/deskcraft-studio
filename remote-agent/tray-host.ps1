@@ -265,7 +265,7 @@ $txtTarget.Size = New-Object System.Drawing.Size(380, 24)
 $cardDeploy.Controls.Add($txtTarget)
 
 $chkMountPeer = New-Object System.Windows.Forms.CheckBox
-$chkMountPeer.Text = '部署后自动双向挂载盘符（互相把对方挂为 Y: 盘）'
+$chkMountPeer.Text = '部署后自动双向 SMB 极速挂盘（真实容量 + 免代理）'
 $chkMountPeer.ForeColor = $cSub
 $chkMountPeer.Checked = $true
 $chkMountPeer.Location = New-Object System.Drawing.Point(14, 84)
@@ -306,7 +306,10 @@ $btnDeployOne.Add_Click({
     $lblDeployHint.Text = "✓ $($res.message)"
     Show-Feedback "✓ $($res.message)"
     if ($chkMountPeer.Checked) {
-      $null = Invoke-PanelApi -Path '/panel-api/mount-peer' -Method 'POST' -Body @{ host = $res.host; drive = 'Y'; runNow = $true }
+      $mSmb = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ host = $res.host; mutual = $true; autoEnablePeer = $true } -TimeoutSec 60
+      if ($mSmb -and $mSmb.ok) {
+        Show-Feedback "✓ $($mSmb.message)"
+      }
     }
     Refresh-PanelData
   } elseif ($res.mode -eq 'bootstrap-needed') {
@@ -472,24 +475,52 @@ $btnPair.Add_Click({
 $cardClip.Controls.Add($btnPair)
 
 $btnMountPeerNow = New-Object System.Windows.Forms.Button
-$btnMountPeerNow.Text = '把已配对电脑挂为本机 Y: 盘'
+$btnMountPeerNow.Text = '双向 SMB 极速挂盘（推荐）'
 $btnMountPeerNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnMountPeerNow.FlatAppearance.BorderSize = 0
-$btnMountPeerNow.BackColor = $cDark
+$btnMountPeerNow.BackColor = $cGreen
 $btnMountPeerNow.ForeColor = [System.Drawing.Color]::White
 $btnMountPeerNow.Font = $fontBold
 $btnMountPeerNow.Location = New-Object System.Drawing.Point(14, 140)
 $btnMountPeerNow.Size = New-Object System.Drawing.Size(188, 32)
 $btnMountPeerNow.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnMountPeerNow.Add_Click({
-  $r = Invoke-PanelApi -Path '/panel-api/mount-peer' -Method 'POST' -Body @{ drive = 'Y'; runNow = $true }
+  $btnMountPeerNow.Enabled = $false
+  Show-Feedback '正在通过 SMB 3.1.1 双向挂载对端全部硬盘（真实容量）...'
+  $r = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ mutual = $true; autoEnablePeer = $true } -TimeoutSec 90
+  $btnMountPeerNow.Enabled = $true
   if ($r -and $r.ok) {
     Show-Feedback "✓ $($r.message)"
+    Start-Process explorer.exe 'shell:MyComputerFolder'
   } else {
-    Show-Feedback '暂无已配对电脑，请先连接目标电脑' $true
+    Show-Feedback 'SMB 挂载未完成：请确认两边均已开启本机 SMB 共享（点右侧按钮）' $true
   }
 })
 $cardClip.Controls.Add($btnMountPeerNow)
+
+$btnEnableSmbQuick = New-Object System.Windows.Forms.Button
+$btnEnableSmbQuick.Text = '开启本机 SMB 整盘共享'
+$btnEnableSmbQuick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnEnableSmbQuick.FlatAppearance.BorderColor = $cBorder
+$btnEnableSmbQuick.BackColor = $cDark
+$btnEnableSmbQuick.ForeColor = [System.Drawing.Color]::White
+$btnEnableSmbQuick.Font = $fontBold
+$btnEnableSmbQuick.Location = New-Object System.Drawing.Point(210, 140)
+$btnEnableSmbQuick.Size = New-Object System.Drawing.Size(184, 32)
+$btnEnableSmbQuick.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnEnableSmbQuick.Add_Click({
+  $btnEnableSmbQuick.Enabled = $false
+  Show-Feedback '正在申请管理员授权开启本机 SMB 极速整盘共享（仅需一次）...'
+  $r = Invoke-PanelApi -Path '/panel-api/smb-enable' -Method 'POST' -Body @{} -TimeoutSec 95
+  $btnEnableSmbQuick.Enabled = $true
+  if ($r -and $r.ok) {
+    Refresh-PanelData
+    Show-Feedback "✓ $($r.message)"
+  } else {
+    Show-Feedback '开启 SMB 共享失败或取消了管理员授权' $true
+  }
+})
+$cardClip.Controls.Add($btnEnableSmbQuick)
 
 $btnPullMaster = New-Object System.Windows.Forms.Button
 $btnPullMaster.Text = '从主电脑同步最新版'
@@ -514,14 +545,6 @@ $btnPullMaster.Add_Click({
   }
 })
 $cardClip.Controls.Add($btnPullMaster)
-
-$lblMasterHint = New-Object System.Windows.Forms.Label
-$lblMasterHint.Text = '支持双向挂为资源管理器 Y 盘 + 开机/每15分钟自动同步版本'
-$lblMasterHint.Font = $fontSmall
-$lblMasterHint.ForeColor = $cMuted
-$lblMasterHint.Location = New-Object System.Drawing.Point(210, 142)
-$lblMasterHint.Size = New-Object System.Drawing.Size(184, 32)
-$cardClip.Controls.Add($lblMasterHint)
 
 # =========================================================================
 # TAB 2 PANEL: Local Connection String, Node Params, WebDAV Y: Drive
@@ -868,13 +891,24 @@ function Refresh-PanelData {
     $lblPeerStatus.Text = '尚未配对电脑：在上方输入目标 Tailscale 地址点一键部署即可自动配对'
   }
 
+  if ($st.smbStatus -and $st.smbStatus.ready) {
+    $shStr = ($st.smbStatus.shares | ForEach-Object { $_.letter }) -join '/'
+    $btnEnableSmbQuick.Text = "✓ SMB 整盘已开 ($shStr)"
+    $btnEnableSmbQuick.BackColor = $cBlueSoft
+    $btnEnableSmbQuick.ForeColor = $cBlue
+  } else {
+    $btnEnableSmbQuick.Text = '开启本机 SMB 整盘共享'
+    $btnEnableSmbQuick.BackColor = $cDark
+    $btnEnableSmbQuick.ForeColor = [System.Drawing.Color]::White
+  }
+
   if ($c.updateSource -and $c.updateSource.host) {
-    $btnPullMaster.Text = "从主电脑同步最新版"
+    $btnPullMaster.Text = '从主电脑同步最新版'
     $btnPullMaster.Visible = $true
-    $lblMasterHint.Visible = $false
+    $btnEnableSmbQuick.Visible = $false
   } else {
     $btnPullMaster.Visible = $false
-    $lblMasterHint.Visible = $true
+    $btnEnableSmbQuick.Visible = $true
   }
 }
 
@@ -922,6 +956,17 @@ $mPushAll.Add_Click({
     $notifyIcon.ShowBalloonTip(2500, '推送更新完成', [string]$r.message, [System.Windows.Forms.ToolTipIcon]::Info)
   } else {
     $notifyIcon.ShowBalloonTip(2500, '推送更新提示', '暂无在线已配对电脑，请打开托盘面板先部署目标电脑', [System.Windows.Forms.ToolTipIcon]::Warning)
+  }
+})
+
+$mMountSmb = $menu.Items.Add('双向 SMB 极速挂盘（真实容量 · 免代理）')
+$mMountSmb.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ mutual = $true; autoEnablePeer = $true } -TimeoutSec 90
+  if ($r -and $r.ok) {
+    $notifyIcon.ShowBalloonTip(3000, 'SMB 极速挂盘成功', [string]$r.message, [System.Windows.Forms.ToolTipIcon]::Info)
+    Start-Process explorer.exe 'shell:MyComputerFolder'
+  } else {
+    $notifyIcon.ShowBalloonTip(3000, 'SMB 挂盘提示', '请先在托盘面板开启两边本机 SMB 整盘共享', [System.Windows.Forms.ToolTipIcon]::Warning)
   }
 })
 

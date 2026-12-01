@@ -17,6 +17,13 @@ import { createClipboardBridge } from './clipboard-sync.mjs';
 import { execRemoteCommand, killRemoteCommand } from './terminal-engine.mjs';
 import { createWebDavHandler, buildMountBatScript } from './webdav.mjs';
 import {
+  SMB_USERNAME,
+  getLocalSmbShares,
+  enableLocalSmbSharing,
+  disableLocalSmbSharing,
+  mountPeerSmbDrives,
+} from './smb-mount.mjs';
+import {
   isAllowedSyncFile,
   buildBundleManifest,
   renderBootstrapPs1,
@@ -90,6 +97,9 @@ async function loadConfig() {
       allowTerminal: parsed.allowTerminal !== false,
       allowAllDrives: parsed.allowAllDrives !== false,
       webdavEnabled: parsed.webdavEnabled !== false,
+      smbEnabled: Boolean(parsed.smbEnabled),
+      smbUser: parsed.smbUser || SMB_USERNAME,
+      smbPassword: parsed.smbPassword || '',
       allowedRoots: Array.isArray(parsed.allowedRoots) ? parsed.allowedRoots : [],
       clipboardSync: parsed.clipboardSync !== false,
       autoSyncFromMaster: parsed.autoSyncFromMaster !== false,
@@ -106,6 +116,9 @@ async function loadConfig() {
       allowTerminal: true,
       allowAllDrives: true,
       webdavEnabled: true,
+      smbEnabled: false,
+      smbUser: SMB_USERNAME,
+      smbPassword: '',
       allowedRoots: [],
       clipboardSync: true,
       autoSyncFromMaster: true,
@@ -756,11 +769,14 @@ async function handleRequest(req, res) {
         const sys = await getSystemPathsAndDrives();
         const autoStart = await getAutoStartStatus();
         const manifest = await buildBundleManifest(__dirname);
+        const smbStatus = await getLocalSmbShares();
+        const safeConfig = { ...config, smbPassword: config.smbPassword ? '********' : '' };
         return sendJson(res, 200, {
-          config,
+          config: safeConfig,
           network: net,
           system: sys,
           autoStart,
+          smbStatus,
           pid: process.pid,
           uptimeSeconds: Math.floor(process.uptime()),
           agentDir: __dirname,
@@ -768,6 +784,105 @@ async function handleRequest(req, res) {
           bundleFileCount: manifest.fileCount,
           lastClipboard: clipboardBridge.getLastSnapshot(),
           logs: recentLogs,
+        });
+      }
+      if (pathname === '/panel-api/smb-enable' && req.method === 'POST') {
+        const result = await enableLocalSmbSharing({
+          getSystemPathsAndDrives,
+          getConfig: () => config,
+          saveConfig: async (next) => { config = await saveConfig(next); return config; },
+        });
+        addLog('SMB-ON', result.shares.map((s) => s.share).join(','), 200, '127.0.0.1');
+        return sendJson(res, 200, result);
+      }
+      if (pathname === '/panel-api/smb-disable' && req.method === 'POST') {
+        const result = await disableLocalSmbSharing({
+          getConfig: () => config,
+          saveConfig: async (next) => { config = await saveConfig(next); return config; },
+        });
+        addLog('SMB-OFF', 'DC_*', 200, '127.0.0.1');
+        return sendJson(res, 200, result);
+      }
+      if (pathname === '/panel-api/mount-peer-smb' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const peerHost = String(body.host || '').trim();
+        const peers = Array.isArray(config.peers) ? config.peers : [];
+        const peer = peerHost
+          ? peers.find((p) => p.host.toLowerCase() === peerHost.toLowerCase() || (p.name && p.name.toLowerCase() === peerHost.toLowerCase()))
+          : peers[0];
+        if (!peer) {
+          return sendJson(res, 400, { error: '当前没有已配对的远程电脑，请先连接或部署对方电脑' });
+        }
+
+        // 1. Fetch peer's SMB info (or auto-trigger peer SMB enable if requested)
+        const smbInfoRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/smb-info`, {
+          headers: { 'X-Agent-Token': peer.token },
+        });
+        let smbInfo = await smbInfoRes.json().catch(() => ({}));
+        if (!smbInfo.ready || !smbInfo.smbPassword) {
+          if (body.autoEnablePeer !== false) {
+            const enRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/smb-enable`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Agent-Token': peer.token },
+              body: '{}',
+            });
+            const enData = await enRes.json().catch(() => ({}));
+            if (enRes.ok && enData.ok) {
+              const retryRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/smb-info`, {
+                headers: { 'X-Agent-Token': peer.token },
+              });
+              smbInfo = await retryRes.json().catch(() => ({}));
+            } else {
+              return sendJson(res, 400, {
+                error: enData.error || `请先在对方电脑 (${peer.name || peer.host}) 上点击一次「开启本机 SMB 共享」授权`,
+              });
+            }
+          } else {
+            return sendJson(res, 400, { error: `对方 (${peer.name || peer.host}) 尚未开启 SMB 共享` });
+          }
+        }
+
+        // 2. Mount all peer SMB full-disk shares onto THIS PC with real remote disk capacity!
+        const localMount = await mountPeerSmbDrives({
+          peerName: smbInfo.nodeName || peer.name || peer.host,
+          host: peer.host,
+          smbUser: smbInfo.smbUser,
+          smbPassword: smbInfo.smbPassword,
+          shares: smbInfo.shares,
+          removeWebDav: true,
+        });
+        addLog('SMB-MNT', `${peer.name || peer.host} -> ${localMount.mounted.map((m) => m.localDrive + ':').join(',')}`, 200, '127.0.0.1');
+
+        // 3. Mutual reverse SMB mount: if THIS PC has SMB enabled, tell peer to mount THIS PC's drives too!
+        let mutualMounted = null;
+        if (body.mutual !== false) {
+          const mySmb = await getLocalSmbShares();
+          if (mySmb.ready && config.smbPassword) {
+            const netInfo = getNetworkAddresses();
+            const myHost = netInfo.tailscale[0]?.ip || netInfo.lan[0]?.ip || netInfo.hostname;
+            try {
+              const revRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/mount-master-smb`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Agent-Token': peer.token },
+                body: JSON.stringify({
+                  peerName: config.nodeName,
+                  host: myHost,
+                  smbUser: config.smbUser || SMB_USERNAME,
+                  smbPassword: config.smbPassword,
+                  shares: mySmb.shares,
+                }),
+              });
+              if (revRes.ok) mutualMounted = await revRes.json().catch(() => null);
+            } catch {}
+          }
+        }
+
+        return sendJson(res, 200, {
+          ...localMount,
+          mutualMounted,
+          message: mutualMounted?.ok
+            ? `${localMount.message}；对端也已双向挂载本机硬盘！`
+            : localMount.message,
         });
       }
       if (pathname === '/panel-api/deploy-target' && req.method === 'POST') {
@@ -1055,7 +1170,7 @@ async function handleRequest(req, res) {
         return sendJson(res, 200, { ok: true, peerCount: peers.length });
       }
 
-      // Auto-callback from newly bootstrapped target PC -> pairs clipboard + registers into DeskCraft!
+      // Auto-callback from newly bootstrapped target PC -> pairs clipboard + registers into DeskCraft + auto-mounts SMB!
       if (pathname === '/agent/pair-callback' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const remoteIp = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
@@ -1076,8 +1191,57 @@ async function handleRequest(req, res) {
         });
         config = await saveConfig({ ...config, peers, clipboardSync: true });
         syncRemoteToMainDeskCraft({ name: nodeName, host, port, token }).catch(() => {});
+
+        // If target PC already enabled SMB during install, auto-mount its full-disk SMB drives on THIS PC too!
+        if (body.smbReady && body.smbPassword && Array.isArray(body.smbShares) && body.smbShares.length > 0) {
+          mountPeerSmbDrives({
+            peerName: nodeName,
+            host,
+            smbUser: body.smbUser || SMB_USERNAME,
+            smbPassword: body.smbPassword,
+            shares: body.smbShares,
+            removeWebDav: true,
+          }).catch(() => {});
+        }
         addLog('PAIR-CB', `${nodeName} (${host}:${port})`, 200, remoteIp);
         return sendJson(res, 200, { ok: true, peerCount: peers.length });
+      }
+
+      // Token-authenticated SMB full-disk sharing info & remote mount coordination
+      if (pathname === '/agent/smb-info' && req.method === 'GET') {
+        const status = await getLocalSmbShares();
+        return sendJson(res, 200, {
+          ok: true,
+          ready: Boolean(status.ready && config.smbPassword),
+          nodeName: config.nodeName,
+          smbUser: config.smbUser || SMB_USERNAME,
+          smbPassword: status.ready ? config.smbPassword : '',
+          shares: status.shares,
+        });
+      }
+
+      if (pathname === '/agent/smb-enable' && req.method === 'POST') {
+        const result = await enableLocalSmbSharing({
+          getSystemPathsAndDrives,
+          getConfig: () => config,
+          saveConfig: async (next) => { config = await saveConfig(next); return config; },
+        });
+        addLog('SMB-ON', `remote req -> ${result.shares.map((s) => s.share).join(',')}`, 200, req.socket?.remoteAddress);
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/agent/mount-master-smb' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = await mountPeerSmbDrives({
+          peerName: body.peerName || body.host,
+          host: body.host,
+          smbUser: body.smbUser || SMB_USERNAME,
+          smbPassword: body.smbPassword,
+          shares: body.shares || [],
+          removeWebDav: true,
+        });
+        addLog('SMB-MNT', `master ${body.peerName || body.host} -> ${result.mounted.map((m) => m.localDrive + ':').join(',')}`, 200, req.socket?.remoteAddress);
+        return sendJson(res, 200, result);
       }
 
       // Live Remote Self-Update Endpoint -> receives updated bundle from Master PC and hot-restarts silently!

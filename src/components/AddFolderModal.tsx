@@ -803,18 +803,37 @@ export function AddFolderModal({
                       <button
                         type="button"
                         disabled={deploying}
+                        onClick={async () => {
+                          setDeploying(true);
+                          try {
+                            const r = await api.mountRemoteSmb(activeRemote.id);
+                            onNotify('SMB 极速整盘挂载成功', r.message, 'success');
+                          } catch (err) {
+                            onNotify('SMB 挂载提示', (err as Error).message, 'error');
+                          } finally {
+                            setDeploying(false);
+                          }
+                        }}
+                        title={`通过 SMB 3.1.1 把 ${activeRemote.name} 的全部硬盘直接挂到本机资源管理器（真实容量 + 免代理高速直传）`}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        {deploying ? '挂载中...' : 'SMB 极速挂盘'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deploying}
                         onClick={() => handleOneClickDeploy(`${activeRemote.host}:${activeRemote.port}`)}
                         title={`将本机最新的托盘节点代码推送更新到 ${activeRemote.name}`}
                         className="px-2.5 py-1 rounded-lg border border-blue-500/35 bg-blue-500/[0.08] hover:bg-blue-600 hover:text-white text-blue-700 dark:text-blue-300 text-[11px] font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-50"
                       >
-                        {deploying ? '推送中...' : '推送最新节点'}
+                        推送最新节点
                       </button>
                       <a
                         href={`/api/remotes/${encodeURIComponent(activeRemote.id)}/mount-script?drive=Y`}
-                        title={`下载一键脚本，双击即可把 ${activeRemote.name} 映射为本机资源管理器 Y: 盘`}
-                        className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[11px] font-semibold shrink-0 hover:opacity-90 transition-opacity"
+                        title={`备用：下载 WebDAV Y盘脚本`}
+                        className="px-2 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] text-[11px] font-medium shrink-0 hover:text-[var(--ink-primary)] transition-colors"
                       >
-                        映射为Y盘.bat
+                        WebDAV
                       </a>
                       {browsePath && (
                         <button

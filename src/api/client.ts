@@ -103,6 +103,17 @@ export const api = {
     });
   },
 
+  mountRemoteSmb(id: string) {
+    return request<{
+      ok: boolean;
+      message: string;
+      mounted?: { localDrive: string; remoteLetter: string; label: string; freeGB: number; totalGB: number }[];
+    }>(`/api/remotes/${encodeURIComponent(id)}/mount-smb`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
   addWorkspace(payload: {
     folderPath: string;
     name?: string;
