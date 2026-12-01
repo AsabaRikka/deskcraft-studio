@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { renderPanelHtml } from './panel-html.mjs';
 import { createClipboardBridge } from './clipboard-sync.mjs';
 import { execRemoteCommand, killRemoteCommand } from './terminal-engine.mjs';
+import { createWebDavHandler, buildMountBatScript } from './webdav.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -78,6 +79,7 @@ async function loadConfig() {
       allowWrite: parsed.allowWrite !== false,
       allowTerminal: parsed.allowTerminal !== false,
       allowAllDrives: parsed.allowAllDrives !== false,
+      webdavEnabled: parsed.webdavEnabled !== false,
       allowedRoots: Array.isArray(parsed.allowedRoots) ? parsed.allowedRoots : [],
       clipboardSync: parsed.clipboardSync !== false,
       peers: Array.isArray(parsed.peers) ? parsed.peers : [],
@@ -91,6 +93,7 @@ async function loadConfig() {
       allowWrite: true,
       allowTerminal: true,
       allowAllDrives: true,
+      webdavEnabled: true,
       allowedRoots: [],
       clipboardSync: true,
       peers: [],
@@ -112,6 +115,12 @@ const clipboardBridge = createClipboardBridge({
   onLog: addLog,
 });
 clipboardBridge.start();
+
+const handleWebDav = createWebDavHandler({
+  getConfig: () => config,
+  getSystemInfo: getSystemPathsAndDrives,
+  onLog: addLog,
+});
 
 function runPowerShell(script, timeout = 15000) {
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
@@ -600,6 +609,11 @@ async function handleRequest(req, res) {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
   const pathname = urlObj.pathname;
 
+  // Built-in WebDAV Server (/dav & /dav/*) — Windows Explorer native network drive!
+  if (pathname === '/dav' || pathname.startsWith('/dav/')) {
+    return handleWebDav(req, res, urlObj);
+  }
+
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -651,6 +665,7 @@ async function handleRequest(req, res) {
           allowWrite: body.allowWrite !== undefined ? Boolean(body.allowWrite) : config.allowWrite,
           allowTerminal: body.allowTerminal !== undefined ? Boolean(body.allowTerminal) : config.allowTerminal,
           allowAllDrives: body.allowAllDrives !== undefined ? Boolean(body.allowAllDrives) : config.allowAllDrives,
+          webdavEnabled: body.webdavEnabled !== undefined ? Boolean(body.webdavEnabled) : config.webdavEnabled,
           clipboardSync: body.clipboardSync !== undefined ? Boolean(body.clipboardSync) : config.clipboardSync,
           allowedRoots: Array.isArray(body.allowedRoots) ? body.allowedRoots.filter(Boolean) : config.allowedRoots,
         });
@@ -659,6 +674,47 @@ async function handleRequest(req, res) {
           setTimeout(() => restartHttpListener(), 300);
         }
         return;
+      }
+      if (pathname === '/panel-api/export-mount-bat' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const drive = String(body.drive || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
+        const net = getNetworkAddresses();
+        const sys = await getSystemPathsAndDrives();
+        const bestHost = body.host || net.tailscale[0]?.ip || net.lan[0]?.ip || net.hostname;
+        const safeNode = String(config.nodeName || os.hostname()).replace(/[<>:"/\\|?*]/g, '_');
+        const batContent = buildMountBatScript({
+          nodeName: config.nodeName,
+          host: bestHost,
+          port: config.port,
+          token: config.token,
+          driveLetter: drive,
+        });
+        const outDir = sys.desktop && existsSync(sys.desktop) ? sys.desktop : __dirname;
+        const outFile = path.join(outDir, `挂载_${safeNode}_为${drive}盘.bat`);
+        await fs.writeFile(outFile, batContent, 'utf8');
+        return sendJson(res, 200, {
+          ok: true,
+          filePath: outFile,
+          davUrl: `http://${bestHost}:${config.port}/dav`,
+        });
+      }
+      if (pathname === '/panel-api/mount-script' && req.method === 'GET') {
+        const drive = String(urlObj.searchParams.get('drive') || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
+        const net = getNetworkAddresses();
+        const bestHost = net.tailscale[0]?.ip || net.lan[0]?.ip || net.hostname;
+        const safeNode = String(config.nodeName || os.hostname()).replace(/[<>:"/\\|?*]/g, '_');
+        const batContent = buildMountBatScript({
+          nodeName: config.nodeName,
+          host: bestHost,
+          port: config.port,
+          token: config.token,
+          driveLetter: drive,
+        });
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`挂载_${safeNode}_为${drive}盘.bat`)}`,
+        });
+        return res.end(batContent);
       }
       if (pathname === '/panel-api/peers' && req.method === 'POST') {
         const body = await readJsonBody(req);

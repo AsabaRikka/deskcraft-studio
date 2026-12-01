@@ -108,7 +108,7 @@ $cRose = [System.Drawing.Color]::FromArgb(225, 29, 72)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = '拾境 DeskCraft 远程协同节点'
-$form.Size = New-Object System.Drawing.Size(432, 650)
+$form.Size = New-Object System.Drawing.Size(432, 696)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
 $form.ShowInTaskbar = $false
@@ -334,7 +334,7 @@ $cardClip.Controls.Add($lblPeerStatus)
 # --- Card 3: Node Parameters & Permissions ---
 $cardCfg = New-Object System.Windows.Forms.Panel
 $cardCfg.Location = New-Object System.Drawing.Point(14, 358)
-$cardCfg.Size = New-Object System.Drawing.Size(404, 224)
+$cardCfg.Size = New-Object System.Drawing.Size(404, 270)
 $cardCfg.BackColor = $cCard
 $form.Controls.Add($cardCfg)
 
@@ -408,22 +408,29 @@ $chkDrives.Location = New-Object System.Drawing.Point(14, 134)
 $chkDrives.Size = New-Object System.Drawing.Size(376, 22)
 $cardCfg.Controls.Add($chkDrives)
 
+$chkDav = New-Object System.Windows.Forms.CheckBox
+$chkDav.Text = '开启 WebDAV 盘符服务（免 SMB 挂为资源管理器 Y 盘）'
+$chkDav.ForeColor = $cSub
+$chkDav.Location = New-Object System.Drawing.Point(14, 158)
+$chkDav.Size = New-Object System.Drawing.Size(376, 22)
+$cardCfg.Controls.Add($chkDav)
+
 $chkAuto = New-Object System.Windows.Forms.CheckBox
 $chkAuto.Text = 'Windows 开机后台静默自启（托盘常驻）'
 $chkAuto.ForeColor = $cSub
-$chkAuto.Location = New-Object System.Drawing.Point(14, 158)
+$chkAuto.Location = New-Object System.Drawing.Point(14, 182)
 $chkAuto.Size = New-Object System.Drawing.Size(376, 22)
 $cardCfg.Controls.Add($chkAuto)
 
 $btnSave = New-Object System.Windows.Forms.Button
-$btnSave.Text = '保存配置并立即生效'
+$btnSave.Text = '保存配置并生效'
 $btnSave.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnSave.FlatAppearance.BorderSize = 0
 $btnSave.BackColor = $cBlue
 $btnSave.ForeColor = [System.Drawing.Color]::White
 $btnSave.Font = $fontBold
-$btnSave.Location = New-Object System.Drawing.Point(14, 184)
-$btnSave.Size = New-Object System.Drawing.Size(376, 30)
+$btnSave.Location = New-Object System.Drawing.Point(14, 214)
+$btnSave.Size = New-Object System.Drawing.Size(182, 34)
 $btnSave.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnSave.Add_Click({
   $r1 = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{
@@ -433,6 +440,7 @@ $btnSave.Add_Click({
     allowWrite = $chkWrite.Checked
     allowTerminal = $chkTerm.Checked
     allowAllDrives = $chkDrives.Checked
+    webdavEnabled = $chkDav.Checked
     clipboardSync = $chkClip.Checked
   }
   $null = Invoke-PanelApi -Path '/panel-api/autostart' -Method 'POST' -Body @{
@@ -441,12 +449,33 @@ $btnSave.Add_Click({
   if ($r1 -and $r1.ok) {
     Start-Sleep -Milliseconds 350
     Refresh-PanelData
-    Show-Feedback '✓ 节点参数与开机自启配置已保存并生效'
+    Show-Feedback '✓ 节点参数与 WebDAV / 自启配置已保存并生效'
   } else {
     Show-Feedback '保存失败，请检查端口是否被占用' $true
   }
 })
 $cardCfg.Controls.Add($btnSave)
+
+$btnExportBat = New-Object System.Windows.Forms.Button
+$btnExportBat.Text = '生成「映射为Y盘.bat」'
+$btnExportBat.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnExportBat.FlatAppearance.BorderSize = 0
+$btnExportBat.BackColor = $cDark
+$btnExportBat.ForeColor = [System.Drawing.Color]::White
+$btnExportBat.Font = $fontBold
+$btnExportBat.Location = New-Object System.Drawing.Point(204, 214)
+$btnExportBat.Size = New-Object System.Drawing.Size(186, 34)
+$btnExportBat.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnExportBat.Add_Click({
+  $res = Invoke-PanelApi -Path '/panel-api/export-mount-bat' -Method 'POST' -Body @{ drive = 'Y' }
+  if ($res -and $res.ok -and $res.filePath) {
+    Show-Feedback "✓ 已生成到桌面，传给另一台电脑双击即可挂载为 Y: 盘！"
+    Start-Process explorer.exe -ArgumentList "/select,`"$($res.filePath)`""
+  } else {
+    Show-Feedback '生成挂载脚本失败，请确认节点正在运行' $true
+  }
+})
+$cardCfg.Controls.Add($btnExportBat)
 
 # --- Bottom Action Footer ---
 $btnWebLog = New-Object System.Windows.Forms.Button
@@ -455,7 +484,7 @@ $btnWebLog.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnWebLog.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
 $btnWebLog.BackColor = $cCard
 $btnWebLog.ForeColor = $cSub
-$btnWebLog.Location = New-Object System.Drawing.Point(14, 594)
+$btnWebLog.Location = New-Object System.Drawing.Point(14, 640)
 $btnWebLog.Size = New-Object System.Drawing.Size(124, 34)
 $btnWebLog.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnWebLog.Add_Click({
@@ -470,7 +499,7 @@ $btnRestart.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnRestart.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
 $btnRestart.BackColor = $cCard
 $btnRestart.ForeColor = $cSub
-$btnRestart.Location = New-Object System.Drawing.Point(150, 594)
+$btnRestart.Location = New-Object System.Drawing.Point(150, 640)
 $btnRestart.Size = New-Object System.Drawing.Size(124, 34)
 $btnRestart.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnRestart.Add_Click({
@@ -491,7 +520,7 @@ $btnQuit.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(253, 164,
 $btnQuit.BackColor = [System.Drawing.Color]::FromArgb(255, 241, 242)
 $btnQuit.ForeColor = $cRose
 $btnQuit.Font = $fontBold
-$btnQuit.Location = New-Object System.Drawing.Point(286, 594)
+$btnQuit.Location = New-Object System.Drawing.Point(286, 640)
 $btnQuit.Size = New-Object System.Drawing.Size(132, 34)
 $btnQuit.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnQuit.Add_Click({
@@ -530,6 +559,7 @@ function Refresh-PanelData {
   $chkWrite.Checked = [bool]$c.allowWrite
   $chkTerm.Checked = [bool]$c.allowTerminal
   $chkDrives.Checked = [bool]$c.allowAllDrives
+  $chkDav.Checked = if ($null -ne $c.webdavEnabled) { [bool]$c.webdavEnabled } else { $true }
   $chkClip.Checked = [bool]$c.clipboardSync
   $chkAuto.Checked = [bool]$st.autoStart
 

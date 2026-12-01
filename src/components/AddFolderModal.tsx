@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   X,
@@ -38,16 +38,20 @@ export function AddFolderModal({
 }: Props) {
   const [tab, setTab] = useState<'local' | 'remote'>('local');
 
-  // Local folder form + inline instant drive/folder browser
+  // Local folder form: Modern Native Windows Explorer Folder Picker + optional inline browser
   const [folderPath, setFolderPath] = useState('');
   const [name, setName] = useState('');
   const [accent, setAccent] = useState('#0D9488');
+  const [pickingNative, setPickingNative] = useState(false);
   const [showLocalBrowser, setShowLocalBrowser] = useState(false);
   const [localBrowsePath, setLocalBrowsePath] = useState('');
   const [localBrowseParent, setLocalBrowseParent] = useState('');
   const [localFolders, setLocalFolders] = useState<{ name: string; path: string; isDrive?: boolean }[]>([]);
   const [localBrowsing, setLocalBrowsing] = useState(false);
+  const [localBrowseErr, setLocalBrowseErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const notifyRef = useRef(onNotify);
+  notifyRef.current = onNotify;
 
   // Remote host management & browser
   const [selectedRemoteId, setSelectedRemoteId] = useState<string>(remoteHosts[0]?.id || '');
@@ -77,6 +81,7 @@ export function AddFolderModal({
     if (!showLocalBrowser) return;
     let active = true;
     setLocalBrowsing(true);
+    setLocalBrowseErr(null);
     api
       .browseLocal(localBrowsePath)
       .then((res) => {
@@ -86,7 +91,7 @@ export function AddFolderModal({
       })
       .catch((err) => {
         if (!active) return;
-        onNotify('读取本机目录失败', (err as Error).message, 'error');
+        setLocalBrowseErr((err as Error).message);
       })
       .finally(() => {
         if (active) setLocalBrowsing(false);
@@ -94,7 +99,7 @@ export function AddFolderModal({
     return () => {
       active = false;
     };
-  }, [showLocalBrowser, localBrowsePath, onNotify]);
+  }, [showLocalBrowser, localBrowsePath]);
 
   useEffect(() => {
     if (tab !== 'remote' || !selectedRemoteId || showNewRemoteForm) return;
@@ -209,6 +214,23 @@ export function AddFolderModal({
       onNotify('挂载失败', (err as Error).message, 'error');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleOpenNativePicker() {
+    setPickingNative(true);
+    try {
+      const res = await api.pickFolder();
+      if (res.path) {
+        setFolderPath(res.path);
+        const seg = res.path.split(/[\\/]/).filter(Boolean).pop() || '';
+        if (!name.trim()) setName(seg);
+        setShowLocalBrowser(false);
+      }
+    } catch (err) {
+      notifyRef.current('打开系统文件浏览器失败', (err as Error).message, 'error');
+    } finally {
+      setPickingNative(false);
     }
   }
 
@@ -362,10 +384,19 @@ export function AddFolderModal({
                   />
                   <button
                     type="button"
-                    onClick={handleToggleLocalBrowser}
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[12.5px] font-semibold shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
+                    disabled={pickingNative}
+                    onClick={handleOpenNativePicker}
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[12.5px] font-semibold shrink-0 cursor-pointer hover:opacity-90 disabled:opacity-50 transition-opacity"
                   >
-                    {showLocalBrowser ? '收起目录' : '浏览文件夹'}
+                    {pickingNative ? '请在系统窗口选择...' : '打开系统浏览器'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleLocalBrowser}
+                    title="在网页弹窗内快速浏览磁盘"
+                    className="px-2.5 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shrink-0 cursor-pointer"
+                  >
+                    {showLocalBrowser ? '收起' : '内嵌浏览'}
                   </button>
                 </div>
 
@@ -401,6 +432,19 @@ export function AddFolderModal({
                       {localBrowsing ? (
                         <div className="py-8 text-center text-[12px] text-[var(--ink-muted)]">
                           正在读取磁盘目录...
+                        </div>
+                      ) : localBrowseErr ? (
+                        <div className="p-5 text-center space-y-2">
+                          <div className="text-[12px] text-rose-600 dark:text-rose-400">
+                            无权限访问该系统保护目录：{localBrowseErr}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setLocalBrowsePath(localBrowseParent)}
+                            className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-white/10 text-[12px] font-semibold text-[var(--ink-primary)] cursor-pointer"
+                          >
+                            返回上一级
+                          </button>
                         </div>
                       ) : localFolders.length === 0 ? (
                         <div className="py-8 text-center text-[12px] text-[var(--ink-muted)]">
@@ -674,16 +718,25 @@ export function AddFolderModal({
                       </span>
                     </div>
 
-                    {browsePath && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => handleMountRemoteFolder(browsePath)}
-                        className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11.5px] font-semibold shrink-0 cursor-pointer"
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={`/api/remotes/${encodeURIComponent(activeRemote.id)}/mount-script?drive=Y`}
+                        title={`下载一键脚本，双击即可把 ${activeRemote.name} 映射为本机资源管理器 Y: 盘`}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-[11px] font-semibold shrink-0 hover:opacity-90 transition-opacity"
                       >
-                        {saving ? '挂载中...' : '挂载当前目录'}
-                      </button>
-                    )}
+                        映射为Y盘.bat
+                      </a>
+                      {browsePath && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleMountRemoteFolder(browsePath)}
+                          className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11.5px] font-semibold shrink-0 cursor-pointer"
+                        >
+                          {saving ? '挂载中...' : '挂载当前目录'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Folder List */}

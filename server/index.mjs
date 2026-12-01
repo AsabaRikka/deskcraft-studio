@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadState, saveState, makeId } from './store.mjs';
 import { initCurioServices, registerCurioRoutes } from './curio/routes.js';
+import { buildMountBatScript } from '../remote-agent/webdav.mjs';
 import {
   getKnownWindowsPaths,
   browseLocalDirectories,
@@ -202,6 +203,30 @@ app.get('/api/remotes/:id/browse', async (req, res) => {
     const targetPath = String(req.query.path || '');
     const data = await browseRemoteHost(remote, targetPath);
     res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/remotes/:id/mount-script', async (req, res) => {
+  try {
+    const remote = await getRemoteHostById(req.params.id);
+    if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+    const drive = String(req.query.drive || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
+    const safeName = String(remote.name || remote.host).replace(/[<>:"/\\|?*]/g, '_');
+    const bat = buildMountBatScript({
+      nodeName: remote.name,
+      host: remote.host,
+      port: remote.port,
+      token: remote.token,
+      driveLetter: drive,
+    });
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename*=UTF-8''${encodeURIComponent(`挂载_${safeName}_为${drive}盘.bat`)}`
+    );
+    res.send(bat);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

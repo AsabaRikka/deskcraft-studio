@@ -837,23 +837,73 @@ export function streamMediaFile(req, res, targetPath) {
 }
 
 export async function pickNativeFolder(title = '选择要可视化整理的文件夹') {
-  const safeTitle = title.replace(/'/g, "''");
+  const safeTitle = title.replace(/"/g, '').replace(/'/g, "''");
   const out = await runPowerShell(`
-    Add-Type -AssemblyName System.Windows.Forms
-    $owner = New-Object System.Windows.Forms.Form
-    $owner.TopMost = $true
-    $owner.StartPosition = 'CenterScreen'
-    $owner.ShowInTaskbar = $false
-    $owner.WindowState = 'Minimized'
-    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description = '${safeTitle}'
-    $dialog.UseDescriptionForTitle = $true
-    $dialog.ShowNewFolderButton = $true
-    $result = $dialog.ShowDialog($owner)
-    $owner.Dispose()
-    if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
-      Write-Output $dialog.SelectedPath
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class ModernFolderPicker {
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [ComImport]
+    [Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+    private class FileOpenDialogRCW {}
+
+    [ComImport]
+    [Guid("42f85136-db7e-439c-85f1-e4075d135fc8")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileOpenDialog {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes();
+        void SetFileTypeIndex(uint iFileType);
+        void GetFileTypeIndex(out uint piFileType);
+        void Advise();
+        void Unadvise();
+        void SetOptions(uint fos);
+        void GetOptions(out uint pfos);
+        void SetDefaultFolder(IShellItem psi);
+        void SetFolder(IShellItem psi);
+        void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+        void GetResult(out IShellItem ppsi);
     }
+
+    [ComImport]
+    [Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem {
+        void BindToHandler();
+        void GetParent();
+        void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+    }
+
+    public static string Pick(string title) {
+        var dialog = (IFileOpenDialog)new FileOpenDialogRCW();
+        uint options;
+        dialog.GetOptions(out options);
+        // FOS_PICKFOLDERS (0x20) | FOS_FORCEFILESYSTEM (0x40) | FOS_PATHMUSTEXIST (0x800)
+        dialog.SetOptions(options | 0x20 | 0x40 | 0x800);
+        if (!string.IsNullOrEmpty(title)) dialog.SetTitle(title);
+        IntPtr hwnd = GetForegroundWindow();
+        int hr = dialog.Show(hwnd);
+        if (hr != 0) return "";
+        IShellItem item;
+        dialog.GetResult(out item);
+        string path;
+        item.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
+        return path ?? "";
+    }
+}
+"@
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Write-Output ([ModernFolderPicker]::Pick('${safeTitle}'))
   `);
   return out || null;
 }
