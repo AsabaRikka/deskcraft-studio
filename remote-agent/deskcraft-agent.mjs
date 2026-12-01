@@ -1236,6 +1236,12 @@ async function handleRequest(req, res) {
 
 function startHttpListener() {
   server = http.createServer(handleRequest);
+  // Keep WebDAV / Explorer HTTP/1.1 connections warm & disable Nagle delay for instant browsing
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+  server.on('connection', (socket) => {
+    try { socket.setNoDelay(true); } catch {}
+  });
   server.listen(config.port, config.bindHost, () => {
     console.log(`[DeskCraft Remote Agent] "${config.nodeName}" listening on http://${config.bindHost}:${config.port}`);
     console.log(`[DeskCraft Control Panel] http://127.0.0.1:${config.port}/panel`);
@@ -1249,8 +1255,9 @@ function restartHttpListener() {
 
 startHttpListener();
 
-// Child nodes automatically check Master PC for updates on startup (after 6s) and every 15 minutes
-if (config.autoSyncFromMaster && config.updateSource?.host) {
+// Child nodes (non-dev-repo installs) automatically check Master PC for updates on startup (after 6s) and every 15 minutes
+const isMasterDevRepo = existsSync(path.join(__dirname, '..', '.git'));
+if (!isMasterDevRepo && config.autoSyncFromMaster && config.updateSource?.host) {
   const runAutoSync = () => {
     if (!config.autoSyncFromMaster || !config.updateSource?.host) return;
     checkAndPullFromMaster({

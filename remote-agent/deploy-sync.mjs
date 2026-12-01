@@ -392,6 +392,9 @@ exit /b 0
  * Apply incoming self-update files cleanly to agentDir & trigger detached silent hot-restart.
  */
 export async function applySelfUpdate({ agentDir, files, masterPeer, getConfig, saveConfig }) {
+  if (existsSync(path.join(agentDir, '..', '.git'))) {
+    throw new Error('当前电脑为主控开发源仓库，已开启保护禁止被从节点反向覆盖');
+  }
   if (!Array.isArray(files) || files.length === 0) {
     throw new Error('更新文件列表为空');
   }
@@ -448,21 +451,22 @@ export async function applySelfUpdate({ agentDir, files, masterPeer, getConfig, 
  * reload the freshly updated code silently with zero popup windows!
  */
 export function scheduleSilentHotRestart(agentDir, delayMs = 700) {
-  const trayScript = path.join(agentDir, 'tray-host.ps1').replace(/'/g, "''");
-  const psScript = `
-    Start-Sleep -Milliseconds ${Math.max(300, Number(delayMs || 700))}
-    try {
-      Get-CimInstance Win32_Process | Where-Object {
-        ($_.CommandLine -like '*deskcraft-agent.mjs*') -or ($_.CommandLine -like '*tray-host.ps1*')
-      } | ForEach-Object {
-        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-      }
-    } catch {}
-    Start-Sleep -Milliseconds 450
-    Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${trayScript}" --silent --replace' -WindowStyle Hidden
-  `;
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-  const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
+  const trayScript = path.join(agentDir, 'tray-host.ps1');
+  const nodePid = process.pid;
+  const trayPid = Number(process.env.DESKCRAFT_TRAY_PID || 0);
+  const waitSec = Math.max(1, Math.ceil(Number(delayMs || 700) / 1000));
+
+  const killParts = [`taskkill /F /PID ${nodePid} >nul 2>&1`];
+  if (trayPid > 0) killParts.push(`taskkill /F /PID ${trayPid} >nul 2>&1`);
+
+  const cmdLine = [
+    `ping 127.0.0.1 -n ${waitSec + 1} >nul`,
+    ...killParts,
+    'ping 127.0.0.1 -n 2 >nul',
+    `start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${trayScript}" --silent --replace`,
+  ].join(' & ');
+
+  const child = spawn('cmd.exe', ['/c', cmdLine], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,

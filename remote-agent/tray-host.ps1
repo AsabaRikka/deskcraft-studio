@@ -75,6 +75,7 @@ function Start-AgentProcess {
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+  $psi.EnvironmentVariables['DESKCRAFT_TRAY_PID'] = [string]$PID
   return [System.Diagnostics.Process]::Start($psi)
 }
 
