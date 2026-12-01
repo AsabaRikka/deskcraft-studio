@@ -1,5 +1,6 @@
 import type {
   WorkspaceEntry,
+  RemoteHostEntry,
   WorkspaceScanResult,
   OrganizePreviewPlan,
   SoftwareItem,
@@ -26,12 +27,53 @@ export const api = {
   bootstrap() {
     return request<{
       workspaces: WorkspaceEntry[];
+      remoteHosts: RemoteHostEntry[];
       knownPaths: { desktop: string; downloads: string; documents: string; pictures: string };
       recentHistoryCount: number;
     }>('/api/bootstrap');
   },
 
-  addWorkspace(payload: { folderPath: string; name?: string; accent?: string; icon?: string }) {
+  listRemotes() {
+    return request<{ remotes: RemoteHostEntry[] }>('/api/remotes');
+  },
+
+  testRemote(payload: { host: string; port?: number; token: string }) {
+    return request<{ ok: boolean; info: { nodeName: string; hostname: string; allowWrite: boolean } }>(
+      '/api/remotes/test',
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  addRemote(payload: { name?: string; host: string; port?: number; token: string }) {
+    return request<{ remote: RemoteHostEntry; info: { nodeName: string; hostname: string } }>(
+      '/api/remotes',
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  removeRemote(id: string) {
+    return request<{ ok: boolean }>(`/api/remotes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  browseRemote(id: string, targetPath = '') {
+    const qs = targetPath ? `?path=${encodeURIComponent(targetPath)}` : '';
+    return request<{
+      currentPath: string;
+      parentPath: string;
+      presets: { name: string; path: string }[];
+      folders: { name: string; path: string; isDrive?: boolean }[];
+    }>(`/api/remotes/${encodeURIComponent(id)}/browse${qs}`);
+  },
+
+  addWorkspace(payload: {
+    folderPath: string;
+    name?: string;
+    accent?: string;
+    icon?: string;
+    remoteHostId?: string;
+  }) {
     return request<{ workspace: WorkspaceEntry; existed?: boolean }>('/api/workspaces', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -127,33 +169,39 @@ export const api = {
     );
   },
 
-  getFileImageUrl(filePath: string) {
-    return `/api/files/image?path=${encodeURIComponent(filePath)}`;
+  getFileImageUrl(filePath: string, remoteHostId?: string) {
+    const qs = new URLSearchParams({ path: filePath });
+    if (remoteHostId) qs.set('remoteHostId', remoteHostId);
+    return `/api/files/image?${qs.toString()}`;
   },
 
-  getFileStreamUrl(filePath: string) {
-    return `/api/files/stream?path=${encodeURIComponent(filePath)}`;
+  getFileStreamUrl(filePath: string, remoteHostId?: string) {
+    const qs = new URLSearchParams({ path: filePath });
+    if (remoteHostId) qs.set('remoteHostId', remoteHostId);
+    return `/api/files/stream?${qs.toString()}`;
   },
 
-  getFileText(filePath: string) {
+  getFileText(filePath: string, remoteHostId?: string) {
+    const qs = new URLSearchParams({ path: filePath });
+    if (remoteHostId) qs.set('remoteHostId', remoteHostId);
     return request<{ content: string; truncated: boolean; size: number; mtimeMs: number }>(
-      `/api/files/text?path=${encodeURIComponent(filePath)}`
+      `/api/files/text?${qs.toString()}`
     );
   },
 
-  writeFileText(targetPath: string, content: string) {
+  writeFileText(targetPath: string, content: string, remoteHostId?: string) {
     return request<{ ok: boolean; size: number; mtimeMs: number }>('/api/files/write', {
       method: 'POST',
-      body: JSON.stringify({ targetPath, content }),
+      body: JSON.stringify({ targetPath, content, remoteHostId }),
     });
   },
 
-  createTextFile(parentDir: string, fileName: string, content = '') {
+  createTextFile(parentDir: string, fileName: string, content = '', remoteHostId?: string) {
     return request<{ path: string; name: string; ext: string; size: number; mtimeMs: number }>(
       '/api/files/create',
       {
         method: 'POST',
-        body: JSON.stringify({ parentDir, fileName, content }),
+        body: JSON.stringify({ parentDir, fileName, content, remoteHostId }),
       }
     );
   },
@@ -179,10 +227,10 @@ export const api = {
     });
   },
 
-  renameItem(itemPath: string, newName: string) {
+  renameItem(itemPath: string, newName: string, remoteHostId?: string) {
     return request<{ path: string; name: string }>('/api/files/rename', {
       method: 'POST',
-      body: JSON.stringify({ itemPath, newName }),
+      body: JSON.stringify({ itemPath, newName, remoteHostId }),
     });
   },
 

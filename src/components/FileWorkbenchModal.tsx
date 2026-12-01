@@ -91,7 +91,7 @@ export function FileWorkbenchModal({
     let active = true;
     setLoading(true);
     api
-      .getFileText(file.path)
+      .getFileText(file.path, file.remoteHostId)
       .then((res) => {
         if (!active) return;
         setContent(res.content);
@@ -114,10 +114,14 @@ export function FileWorkbenchModal({
     if (!isText || saving || truncated) return;
     setSaving(true);
     try {
-      await api.writeFileText(file.path, content);
+      await api.writeFileText(file.path, content, file.remoteHostId);
       setOriginalContent(content);
       onSaved(file);
-      onNotify('已保存到本地文件', file.name, 'success');
+      onNotify(
+        file.remoteHostId ? `已保存到远程电脑 (${file.remoteHostName || '远程'})` : '已保存到本地文件',
+        file.name,
+        'success'
+      );
     } catch (err) {
       onNotify('保存失败', (err as Error).message, 'error');
     } finally {
@@ -361,7 +365,7 @@ export function FileWorkbenchModal({
           ) : isImage ? (
             <div className="flex-1 overflow-auto flex items-center justify-center p-6 bg-slate-900/[0.04] dark:bg-black/40">
               <img
-                src={api.getFileImageUrl(file.path)}
+                src={api.getFileImageUrl(file.path, file.remoteHostId)}
                 alt={file.name}
                 style={{ transform: `scale(${imgZoom})`, transformOrigin: 'center center' }}
                 className="max-w-full max-h-full rounded-xl shadow-lg transition-transform duration-150"
@@ -371,7 +375,7 @@ export function FileWorkbenchModal({
             <div className="flex-1 flex items-center justify-center bg-black p-4">
               <video
                 key={file.path}
-                src={api.getFileStreamUrl(file.path)}
+                src={api.getFileStreamUrl(file.path, file.remoteHostId)}
                 controls
                 autoPlay
                 className="max-w-full max-h-full rounded-xl shadow-2xl outline-none"
@@ -385,7 +389,7 @@ export function FileWorkbenchModal({
               <div className="text-[16px] font-bold text-[var(--ink-primary)]">{file.name}</div>
               <audio
                 key={file.path}
-                src={api.getFileStreamUrl(file.path)}
+                src={api.getFileStreamUrl(file.path, file.remoteHostId)}
                 controls
                 autoPlay
                 className="w-full max-w-md"
@@ -394,7 +398,7 @@ export function FileWorkbenchModal({
           ) : isPdf ? (
             <iframe
               title={file.name}
-              src={api.getFileStreamUrl(file.path)}
+              src={api.getFileStreamUrl(file.path, file.remoteHostId)}
               className="w-full h-full border-0 bg-white"
             />
           ) : (

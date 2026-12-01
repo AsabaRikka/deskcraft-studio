@@ -11,6 +11,7 @@ import {
   SquaresFour,
   Sparkle,
   Pulse,
+  PlugsConnected,
 } from '@phosphor-icons/react';
 import type { WorkspaceEntry } from '../types';
 import { formatBytes } from '../utils/format';
@@ -147,17 +148,33 @@ export function Sidebar({
                     active={isActive}
                     onClick={() => onSelectTab(folder.id)}
                     icon={
-                      <FolderSimple
-                        size={18}
-                        weight={isActive ? 'fill' : 'duotone'}
-                        color={isActive ? undefined : folder.accent}
-                      />
+                      folder.isRemote ? (
+                        <PlugsConnected
+                          size={18}
+                          weight={isActive ? 'fill' : 'duotone'}
+                          color={isActive ? undefined : folder.accent || '#0284C7'}
+                        />
+                      ) : (
+                        <FolderSimple
+                          size={18}
+                          weight={isActive ? 'fill' : 'duotone'}
+                          color={isActive ? undefined : folder.accent}
+                        />
+                      )
                     }
                     accent={folder.accent}
                     label={folder.name}
-                    sublabel={folder.path}
+                    sublabel={
+                      folder.isRemote
+                        ? `[远程 ${folder.remoteHostName || ''}] ${folder.path}`
+                        : folder.path
+                    }
                     badge={
-                      isActive && activeStats ? String(activeStats.totalItems) : undefined
+                      isActive && activeStats
+                        ? String(activeStats.totalItems)
+                        : folder.isRemote && folder.remoteHostName
+                          ? folder.remoteHostName
+                          : undefined
                     }
                   />
                   <button

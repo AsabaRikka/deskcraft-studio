@@ -9,6 +9,7 @@ import type {
   ProcessItem,
   ProcessPriority,
   ProcessScanResult,
+  RemoteHostEntry,
   SoftwareItem,
   SortMode,
   ToastMessage,
@@ -45,6 +46,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   });
 
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
+  const [remoteHosts, setRemoteHosts] = useState<RemoteHostEntry[]>([]);
   const [knownPaths, setKnownPaths] = useState({
     desktop: '',
     downloads: '',
@@ -131,6 +133,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     try {
       const res = await api.bootstrap();
       setWorkspaces(res.workspaces);
+      setRemoteHosts(res.remoteHosts || []);
       setKnownPaths(res.knownPaths);
     } catch (err) {
       notify('连接本地服务失败', (err as Error).message, 'error');
@@ -332,7 +335,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
 
   async function handleRenameFile(item: FileItem, nextName: string) {
     try {
-      await api.renameItem(item.path, nextName);
+      await api.renameItem(item.path, nextName, item.remoteHostId);
       notify('重命名成功', `${item.name} → ${nextName}`, 'success');
       await loadWorkspaceScan(activeTab, subPath);
     } catch (err) {
@@ -412,12 +415,12 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   async function handleCreateNewFile(fileName: string) {
     if (!scan) return;
     try {
-      const created = await api.createTextFile(scan.path, fileName, '');
+      const created = await api.createTextFile(scan.path, fileName, '', scan.remoteHostId);
       const refreshed = await api.scanWorkspace(activeTab, subPath);
       setScan(refreshed);
       const found = refreshed.items.find((i) => i.path === created.path);
       if (found) setWorkbenchFile(found);
-      notify('已新建本地文档', created.name, 'success');
+      notify(scan.isRemote ? '已在远程电脑新建文档' : '已新建本地文档', created.name, 'success');
     } catch (err) {
       notify('新建文档失败', (err as Error).message, 'error');
       throw err;
@@ -808,7 +811,9 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         {showAddFolder && (
           <AddFolderModal
             knownPaths={knownPaths}
+            remoteHosts={remoteHosts}
             onClose={() => setShowAddFolder(false)}
+            onRemotesChanged={loadBootstrap}
             onAdded={async (wsId) => {
               setShowAddFolder(false);
               await loadBootstrap();

@@ -134,7 +134,7 @@ export function FileGridView({
               <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--bg-surface-muted)] flex items-center justify-center border-b border-[var(--border-subtle)]">
                 {item.canPreviewImage ? (
                   <img
-                    src={api.getFileImageUrl(item.path)}
+                    src={api.getFileImageUrl(item.path, item.remoteHostId)}
                     alt={item.name}
                     loading="lazy"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

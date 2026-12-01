@@ -416,7 +416,7 @@ export function FileShelvesView({
                             {item.canPreviewImage ? (
                               <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 border border-[var(--border-subtle)] bg-slate-100 dark:bg-white/5">
                                 <img
-                                  src={api.getFileImageUrl(item.path)}
+                                  src={api.getFileImageUrl(item.path, item.remoteHostId)}
                                   alt={item.name}
                                   loading="lazy"
                                   className="w-full h-full object-cover"

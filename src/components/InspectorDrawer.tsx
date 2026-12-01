@@ -170,11 +170,11 @@ function FileInspectorBody({
     setTextPreview(null);
     if (file.canPreviewText) {
       api
-        .getFileText(file.path)
+        .getFileText(file.path, file.remoteHostId)
         .then((res) => setTextPreview(res.content))
         .catch(() => setTextPreview(null));
     }
-  }, [file.path, file.name, file.canPreviewText]);
+  }, [file.path, file.name, file.canPreviewText, file.remoteHostId]);
 
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
@@ -192,7 +192,7 @@ function FileInspectorBody({
       <div className="rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]">
         {file.canPreviewImage ? (
           <img
-            src={api.getFileImageUrl(file.path)}
+            src={api.getFileImageUrl(file.path, file.remoteHostId)}
             alt={file.name}
             className="w-full max-h-[210px] object-contain bg-slate-900/[0.03] dark:bg-black/30"
           />

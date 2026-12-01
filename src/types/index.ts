@@ -17,6 +17,14 @@ export type SmartTopic =
   | 'shortcuts_tools'
   | 'general';
 
+export interface RemoteHostEntry {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  addedAt?: number;
+}
+
 export interface WorkspaceEntry {
   id: string;
   name: string;
@@ -24,6 +32,9 @@ export interface WorkspaceEntry {
   accent: string;
   icon: string;
   isSystem?: boolean;
+  isRemote?: boolean;
+  remoteHostId?: string;
+  remoteHostName?: string;
   exists?: boolean;
   addedAt?: number;
 }
@@ -55,6 +66,8 @@ export interface FileItem {
   canPreviewVideo?: boolean;
   canPreviewAudio?: boolean;
   canPreviewPdf?: boolean;
+  remoteHostId?: string;
+  remoteHostName?: string;
 }
 
 export interface DeepSearchHit extends FileItem {
@@ -93,6 +106,9 @@ export interface OrganizeHistoryBatch {
 export interface WorkspaceScanResult {
   workspaceId: string;
   shelfScopeKey: string;
+  isRemote?: boolean;
+  remoteHostId?: string;
+  remoteHostName?: string;
   rootPath: string;
   path: string;
   subPath: string;
