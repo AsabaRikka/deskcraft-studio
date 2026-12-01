@@ -1409,13 +1409,20 @@ async function handleRequest(req, res) {
   sendJson(res, 404, { error: 'Not Found' });
 }
 
-function startHttpListener() {
+function startHttpListener(retryCount = 0) {
   server = http.createServer(handleRequest);
   // Keep WebDAV / Explorer HTTP/1.1 connections warm & disable Nagle delay for instant browsing
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
   server.on('connection', (socket) => {
     try { socket.setNoDelay(true); } catch {}
+  });
+  server.on('error', (err) => {
+    if (err?.code === 'EADDRINUSE' && retryCount < 8) {
+      setTimeout(() => startHttpListener(retryCount + 1), 650);
+    } else {
+      console.error('[DeskCraft Remote Agent] listen error:', err.message);
+    }
   });
   server.listen(config.port, config.bindHost, () => {
     console.log(`[DeskCraft Remote Agent] "${config.nodeName}" listening on http://${config.bindHost}:${config.port}`);

@@ -63,13 +63,33 @@ function Invoke-PanelApi {
       return Invoke-RestMethod -Uri $uri -Method $Method -TimeoutSec $TimeoutSec
     }
   } catch {
+    $errMsg = $null
+    try {
+      if ($_.Exception.Response) {
+        $sr = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
+        $rawErr = $sr.ReadToEnd()
+        $sr.Dispose()
+        $parsedErr = $rawErr | ConvertFrom-Json
+        if ($parsedErr.error) { $errMsg = [string]$parsedErr.error }
+      }
+    } catch {}
+    if ($errMsg) { return [PSCustomObject]@{ ok = $false; error = $errMsg } }
     return $null
   }
 }
 
+function Resolve-NodeExe {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+  if ($cmd -and (Test-Path $cmd)) { return $cmd }
+  foreach ($cand in @('C:\Program Files\nodejs\node.exe', 'C:\Program Files (x86)\nodejs\node.exe', "$env:LOCALAPPDATA\Programs\nodejs\node.exe")) {
+    if (Test-Path $cand) { return $cand }
+  }
+  return 'node'
+}
+
 function Start-AgentProcess {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = 'node'
+  $psi.FileName = Resolve-NodeExe
   $psi.Arguments = "`"$agentScript`""
   $psi.WorkingDirectory = $agentDir
   $psi.UseShellExecute = $false
@@ -251,7 +271,7 @@ $lblDepTitle.Size = New-Object System.Drawing.Size(380, 20)
 $cardDeploy.Controls.Add($lblDepTitle)
 
 $lblDepSub = New-Object System.Windows.Forms.Label
-$lblDepSub.Text = '填入目标电脑 Tailscale IP 或主机名（如 harness 或 100.x.y.z，可选 用户名@地址）：'
+$lblDepSub.Text = '目标 Tailscale IP 或主机名（如 harness 或 100.x.y.z）：'
 $lblDepSub.Font = $fontSmall
 $lblDepSub.ForeColor = $cMuted
 $lblDepSub.Location = New-Object System.Drawing.Point(14, 32)
@@ -391,6 +411,7 @@ $cardClip.BackColor = $cCard
 $panelDeploy.Controls.Add($cardClip)
 
 $lblClipTitle = New-Object System.Windows.Forms.Label
+$lblClipTitle.UseMnemonic = $false
 $lblClipTitle.Text = '已配对电脑 & 无缝剪贴板同步（Ctrl+C / 截图互通）'
 $lblClipTitle.Font = $fontBold
 $lblClipTitle.ForeColor = $cInk
@@ -493,7 +514,8 @@ $btnMountPeerNow.Add_Click({
     Show-Feedback "✓ $($r.message)"
     Start-Process explorer.exe 'shell:MyComputerFolder'
   } else {
-    Show-Feedback 'SMB 挂载未完成：请确认两边均已开启本机 SMB 共享（点右侧按钮）' $true
+    $msg = if ($r -and $r.error) { [string]$r.error } else { 'SMB 挂载未完成：请确认两边均已开启本机 SMB 共享（点右侧按钮）' }
+    Show-Feedback $msg $true
   }
 })
 $cardClip.Controls.Add($btnMountPeerNow)
@@ -1001,6 +1023,17 @@ $notifyIcon.Add_MouseClick({
     Toggle-TrayPanel
   }
 })
+
+# Auto-heal Watchdog: if Node engine ever exits unexpectedly, respawn it silently within 4s!
+$watchdog = New-Object System.Windows.Forms.Timer
+$watchdog.Interval = 4000
+$watchdog.Add_Tick({
+  if (-not $script:nodeProc -or $script:nodeProc.HasExited) {
+    try { $script:nodeProc = Start-AgentProcess } catch {}
+    if ($form.Visible) { Refresh-PanelData }
+  }
+})
+$watchdog.Start()
 
 Refresh-PanelData
 
