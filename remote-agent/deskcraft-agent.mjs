@@ -13,6 +13,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { renderPanelHtml } from './panel-html.mjs';
+import { createClipboardBridge } from './clipboard-sync.mjs';
+import { execRemoteCommand, killRemoteCommand } from './terminal-engine.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -74,8 +76,11 @@ async function loadConfig() {
       bindHost: parsed.bindHost || '0.0.0.0',
       token: parsed.token || crypto.randomBytes(18).toString('base64url'),
       allowWrite: parsed.allowWrite !== false,
+      allowTerminal: parsed.allowTerminal !== false,
       allowAllDrives: parsed.allowAllDrives !== false,
       allowedRoots: Array.isArray(parsed.allowedRoots) ? parsed.allowedRoots : [],
+      clipboardSync: parsed.clipboardSync !== false,
+      peers: Array.isArray(parsed.peers) ? parsed.peers : [],
     };
   } catch {
     const initial = {
@@ -84,8 +89,11 @@ async function loadConfig() {
       bindHost: '0.0.0.0',
       token: crypto.randomBytes(18).toString('base64url'),
       allowWrite: true,
+      allowTerminal: true,
       allowAllDrives: true,
       allowedRoots: [],
+      clipboardSync: true,
+      peers: [],
     };
     await saveConfig(initial);
     return initial;
@@ -98,6 +106,12 @@ async function saveConfig(cfg) {
 }
 
 let config = await loadConfig();
+
+const clipboardBridge = createClipboardBridge({
+  getConfig: () => config,
+  onLog: addLog,
+});
+clipboardBridge.start();
 
 function runPowerShell(script, timeout = 15000) {
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
@@ -621,6 +635,7 @@ async function handleRequest(req, res) {
           pid: process.pid,
           uptimeSeconds: Math.floor(process.uptime()),
           agentDir: __dirname,
+          lastClipboard: clipboardBridge.getLastSnapshot(),
           logs: recentLogs,
         });
       }
@@ -633,8 +648,10 @@ async function handleRequest(req, res) {
           port: Math.max(1024, Math.min(65535, Number(body.port || config.port))),
           bindHost: String(body.bindHost || config.bindHost).trim() || '0.0.0.0',
           token: String(body.token || config.token).trim() || config.token,
-          allowWrite: Boolean(body.allowWrite),
-          allowAllDrives: Boolean(body.allowAllDrives),
+          allowWrite: body.allowWrite !== undefined ? Boolean(body.allowWrite) : config.allowWrite,
+          allowTerminal: body.allowTerminal !== undefined ? Boolean(body.allowTerminal) : config.allowTerminal,
+          allowAllDrives: body.allowAllDrives !== undefined ? Boolean(body.allowAllDrives) : config.allowAllDrives,
+          clipboardSync: body.clipboardSync !== undefined ? Boolean(body.clipboardSync) : config.clipboardSync,
           allowedRoots: Array.isArray(body.allowedRoots) ? body.allowedRoots.filter(Boolean) : config.allowedRoots,
         });
         sendJson(res, 200, { ok: true, config, restarting: portChanged });
@@ -642,6 +659,51 @@ async function handleRequest(req, res) {
           setTimeout(() => restartHttpListener(), 300);
         }
         return;
+      }
+      if (pathname === '/panel-api/peers' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const host = String(body.host || '').trim();
+        const port = Number(body.port || 3848);
+        const token = String(body.token || '').trim();
+        if (!host || !token) return sendJson(res, 400, { error: '请填写对端主机与密钥' });
+
+        // Test peer connectivity
+        const infoRes = await fetch(`http://${host}:${port}/agent/info`, {
+          headers: { 'X-Agent-Token': token },
+        });
+        const infoData = await infoRes.json().catch(() => ({}));
+        if (!infoRes.ok) return sendJson(res, 400, { error: infoData.error || '无法连接对端节点' });
+
+        const peerName = String(body.name || infoData.nodeName || host).trim();
+        const peers = (config.peers || []).filter((p) => !(p.host === host && Number(p.port) === port));
+        peers.push({ name: peerName, host, port, token });
+        config = await saveConfig({ ...config, peers, clipboardSync: true });
+
+        // Optionally trigger mutual reverse pairing so both PCs sync bidirectionally in 1 click!
+        const net = getNetworkAddresses();
+        const myHost = net.tailscale[0]?.ip || net.lan[0]?.ip || net.hostname;
+        if (body.mutual !== false && myHost) {
+          fetch(`http://${host}:${port}/agent/pair-peer`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Agent-Token': token },
+            body: JSON.stringify({
+              name: config.nodeName,
+              host: myHost,
+              port: config.port,
+              token: config.token,
+            }),
+          }).catch(() => {});
+        }
+
+        return sendJson(res, 200, { ok: true, peers: config.peers, peerInfo: infoData });
+      }
+      if (pathname === '/panel-api/peers' && req.method === 'DELETE') {
+        const host = urlObj.searchParams.get('host') || '';
+        config = await saveConfig({
+          ...config,
+          peers: (config.peers || []).filter((p) => p.host !== host),
+        });
+        return sendJson(res, 200, { ok: true, peers: config.peers });
       }
       if (pathname === '/panel-api/regenerate-token' && req.method === 'POST') {
         config = await saveConfig({
@@ -683,10 +745,60 @@ async function handleRequest(req, res) {
           hostname: os.hostname(),
           platform: process.platform,
           allowWrite: config.allowWrite,
+          allowTerminal: config.allowTerminal,
           allowAllDrives: config.allowAllDrives,
+          clipboardSync: config.clipboardSync,
+          peerCount: (config.peers || []).length,
           network: net,
           system: sys,
         });
+      }
+
+      if (pathname === '/agent/pair-peer' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const host = String(body.host || '').trim();
+        const port = Number(body.port || 3848);
+        const token = String(body.token || '').trim();
+        if (!host || !token) return sendJson(res, 400, { error: '参数缺失' });
+        const peers = (config.peers || []).filter((p) => !(p.host === host && Number(p.port) === port));
+        peers.push({ name: String(body.name || host), host, port, token });
+        config = await saveConfig({ ...config, peers, clipboardSync: true });
+        addLog('POST', '/agent/pair-peer', 200, req.socket?.remoteAddress);
+        return sendJson(res, 200, { ok: true, peerCount: peers.length });
+      }
+
+      if (pathname === '/agent/clipboard' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          enabled: config.clipboardSync,
+          snapshot: clipboardBridge.getLastSnapshot(),
+        });
+      }
+
+      if (pathname === '/agent/clipboard' && req.method === 'POST') {
+        if (!config.clipboardSync) {
+          return sendJson(res, 200, { ok: false, reason: 'clipboard sync paused' });
+        }
+        const body = await readJsonBody(req);
+        const result = clipboardBridge.applyIncoming(body);
+        if (result.applied) {
+          addLog('←CLIP', `${body.from || 'peer'} (${body.kind})`, 200, req.socket?.remoteAddress);
+        }
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (pathname === '/agent/terminal/exec' && req.method === 'POST') {
+        if (!config.allowTerminal) {
+          return sendJson(res, 403, { error: '该远程节点已关闭远程终端权限，请在托盘面板开启' });
+        }
+        const body = await readJsonBody(req);
+        addLog('TERM', String(body.command || '').slice(0, 36), 200, req.socket?.remoteAddress);
+        return execRemoteCommand(req, res, body);
+      }
+
+      if (pathname === '/agent/terminal/kill' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = killRemoteCommand(body.sessionId || 'default');
+        return sendJson(res, 200, { ok: true, ...result });
       }
 
       if (pathname === '/agent/browse' && req.method === 'GET') {
