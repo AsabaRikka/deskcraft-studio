@@ -7,8 +7,15 @@ import { loadState, saveState, makeId } from './store.mjs';
 import { initCurioServices, registerCurioRoutes } from './curio/index.js';
 import {
   getKnownWindowsPaths,
+  resolveWorkspaceRoot,
   scanWorkspace,
+  smartClassifyDirectory,
+  resetWorkspaceShelves,
+  deepSearchFiles,
   readTextPreview,
+  writeTextFile,
+  createNewTextFile,
+  streamMediaFile,
   pickNativeFolder,
   pickNativeExecutable,
   openInSystem,
@@ -129,37 +136,53 @@ app.delete('/api/workspaces/:id', async (req, res) => {
   }
 });
 
-// Scan workspace files
+// Scan workspace files (supports nested subPath drill-down!)
 app.get('/api/workspaces/:id/scan', async (req, res) => {
   try {
-    const known = await getKnownWindowsPaths();
-    const state = await loadState();
-    let targetPath = null;
-    if (req.params.id === 'desktop') {
-      targetPath = known.desktop;
-    } else {
-      const ws = state.folders.find((f) => f.id === req.params.id);
-      if (ws) targetPath = ws.path;
-    }
+    const targetPath = await resolveWorkspaceRoot(req.params.id);
     if (!targetPath) return res.status(404).json({ error: '工作区不存在' });
-
-    const data = await scanWorkspace(req.params.id, targetPath);
+    const subPath = String(req.query.subPath || '');
+    const data = await scanWorkspace(req.params.id, targetPath, subPath);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Save custom shelf & visual file assignment
+// Smart AI + Semantic Auto-Classify (folders + files!)
+app.post('/api/workspaces/:id/smart-classify', async (req, res) => {
+  try {
+    const targetPath = await resolveWorkspaceRoot(req.params.id);
+    if (!targetPath) return res.status(404).json({ error: '工作区不存在' });
+    const { subPath = '' } = req.body || {};
+    const result = await smartClassifyDirectory(req.params.id, targetPath, subPath);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/workspaces/:id/reset-shelves', async (req, res) => {
+  try {
+    const { shelfScopeKey } = req.body || {};
+    await resetWorkspaceShelves(shelfScopeKey || req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Save custom shelf & visual file assignment (supports subfolder scopes!)
 app.post('/api/workspaces/:id/shelves', async (req, res) => {
   try {
-    const { name, accent = '#2563EB' } = req.body || {};
+    const { name, accent = '#2563EB', scopeKey } = req.body || {};
     if (!name || !name.trim()) return res.status(400).json({ error: '请输入收纳盒名称' });
+    const key = scopeKey || req.params.id;
     const state = await loadState();
-    const current = state.customShelves[req.params.id] || { shelves: [], assignments: {} };
+    const current = state.customShelves[key] || { shelves: [], assignments: {} };
     const shelf = { id: makeId('shelf'), name: name.trim(), accent };
     current.shelves.push(shelf);
-    state.customShelves[req.params.id] = current;
+    state.customShelves[key] = current;
     await saveState(state);
     res.json({ shelf });
   } catch (err) {
@@ -169,8 +192,9 @@ app.post('/api/workspaces/:id/shelves', async (req, res) => {
 
 app.delete('/api/workspaces/:id/shelves/:shelfId', async (req, res) => {
   try {
+    const key = String(req.query.scopeKey || req.params.id);
     const state = await loadState();
-    const current = state.customShelves[req.params.id];
+    const current = state.customShelves[key];
     if (current) {
       current.shelves = current.shelves.filter((s) => s.id !== req.params.shelfId);
       for (const [k, v] of Object.entries(current.assignments || {})) {
@@ -186,12 +210,13 @@ app.delete('/api/workspaces/:id/shelves/:shelfId', async (req, res) => {
 
 app.post('/api/workspaces/:id/assign-shelf', async (req, res) => {
   try {
-    const { fileName, shelfId } = req.body || {};
+    const { fileName, shelfId, scopeKey } = req.body || {};
     if (!fileName || !shelfId) return res.status(400).json({ error: '缺少参数' });
+    const key = scopeKey || req.params.id;
     const state = await loadState();
-    const current = state.customShelves[req.params.id] || { shelves: [], assignments: {} };
+    const current = state.customShelves[key] || { shelves: [], assignments: {} };
     current.assignments[fileName] = shelfId;
-    state.customShelves[req.params.id] = current;
+    state.customShelves[key] = current;
     await saveState(state);
     res.json({ ok: true });
   } catch (err) {
@@ -199,18 +224,14 @@ app.post('/api/workspaces/:id/assign-shelf', async (req, res) => {
   }
 });
 
-// Smart Organize preview, apply, undo
+// Smart Organize preview, apply, undo (supports subPath!)
 app.post('/api/workspaces/:id/organize/preview', async (req, res) => {
   try {
-    const { strategy = 'by-type' } = req.body || {};
-    const known = await getKnownWindowsPaths();
-    const state = await loadState();
-    const targetPath = req.params.id === 'desktop'
-      ? known.desktop
-      : state.folders.find((f) => f.id === req.params.id)?.path;
+    const { strategy = 'by-semantic', subPath = '' } = req.body || {};
+    const targetPath = await resolveWorkspaceRoot(req.params.id);
     if (!targetPath) return res.status(404).json({ error: '工作区不存在' });
 
-    const plan = await previewOrganizePlan(req.params.id, targetPath, strategy);
+    const plan = await previewOrganizePlan(req.params.id, targetPath, strategy, subPath);
     res.json(plan);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -219,15 +240,12 @@ app.post('/api/workspaces/:id/organize/preview', async (req, res) => {
 
 app.post('/api/workspaces/:id/organize/apply', async (req, res) => {
   try {
-    const { moves = [], label = '智能整理' } = req.body || {};
-    const known = await getKnownWindowsPaths();
-    const state = await loadState();
-    const targetPath = req.params.id === 'desktop'
-      ? known.desktop
-      : state.folders.find((f) => f.id === req.params.id)?.path;
-    if (!targetPath) return res.status(404).json({ error: '工作区不存在' });
+    const { moves = [], label = '智能整理', subPath = '' } = req.body || {};
+    const rootPath = await resolveWorkspaceRoot(req.params.id);
+    if (!rootPath) return res.status(404).json({ error: '工作区不存在' });
+    const dirPath = subPath ? path.resolve(rootPath, subPath) : rootPath;
 
-    const result = await executeOrganizePlan(targetPath, moves, label);
+    const result = await executeOrganizePlan(dirPath, moves, label);
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -243,7 +261,33 @@ app.post('/api/organize/undo/:batchId', async (req, res) => {
   }
 });
 
-// File operations & previews
+// Recursive deep search across subfolders & all mounted workspaces
+app.get('/api/files/deep-search', async (req, res) => {
+  try {
+    const query = String(req.query.q || '');
+    const scope = String(req.query.scope || 'all');
+    const category = String(req.query.category || 'all');
+    const searchContent = req.query.content === '1';
+    const data = await deepSearchFiles({ query, scope, category, searchContent });
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// File operations, live edit, creation & range-streaming media preview
+app.get('/api/files/stream', async (req, res) => {
+  try {
+    const targetPath = String(req.query.path || '');
+    if (!(await isPathAllowed(targetPath)) || !existsSync(targetPath)) {
+      return res.status(404).end();
+    }
+    streamMediaFile(req, res, targetPath);
+  } catch {
+    res.status(404).end();
+  }
+});
+
 app.get('/api/files/image', async (req, res) => {
   try {
     const targetPath = String(req.query.path || '');
@@ -261,6 +305,26 @@ app.get('/api/files/text', async (req, res) => {
     const targetPath = String(req.query.path || '');
     const preview = await readTextPreview(targetPath);
     res.json(preview);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/files/write', async (req, res) => {
+  try {
+    const { targetPath, content } = req.body || {};
+    const result = await writeTextFile(targetPath, content);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/files/create', async (req, res) => {
+  try {
+    const { parentDir, fileName, content = '' } = req.body || {};
+    const created = await createNewTextFile(parentDir, fileName, content);
+    res.json(created);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

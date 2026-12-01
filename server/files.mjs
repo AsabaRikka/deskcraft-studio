@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, createReadStream, statSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loadState, saveState, makeId } from './store.mjs';
+import { store as curioStore } from './curio/store.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -14,6 +15,21 @@ const IGNORED_NAMES = new Set([
   '.ds_store',
   '$recycle.bin',
   'ntuser.dat',
+]);
+
+const SEARCH_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.svn',
+  '.hg',
+  'dist',
+  'build',
+  '.next',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '$recycle.bin',
+  'system volume information',
 ]);
 
 export const CATEGORY_MAP = {
@@ -30,7 +46,7 @@ export const CATEGORY_MAP = {
   media: {
     label: '影音与素材',
     folderName: '03_影音媒体',
-    exts: new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm', '.flv', '.wmv', '.mp3', '.wav', '.flac', '.aac', '.ogg', '.m4a', '.aep', '.prproj', '.blend']),
+    exts: new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm', '.flv', '.wmv', '.mp3', '.wav', '.flac', '.aac', '.ogg', '.m4a', '.aep', '.prproj', '.blend', '.c4d']),
   },
   archives: {
     label: '压缩与安装包',
@@ -40,7 +56,7 @@ export const CATEGORY_MAP = {
   code: {
     label: '代码与配置',
     folderName: '05_代码工程',
-    exts: new Set(['.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.php', '.rb', '.html', '.css', '.scss', '.json', '.yaml', '.yml', '.toml', '.xml', '.sql', '.sh', '.ps1', '.bat', '.cmd', '.vue', '.svelte', '.env']),
+    exts: new Set(['.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.php', '.rb', '.html', '.css', '.scss', '.json', '.yaml', '.yml', '.toml', '.xml', '.sql', '.sh', '.ps1', '.bat', '.cmd', '.vue', '.svelte', '.env', '.jsxinc']),
   },
   shortcuts: {
     label: '快捷方式',
@@ -49,13 +65,50 @@ export const CATEGORY_MAP = {
   },
 };
 
+export const SMART_TOPICS = {
+  scripts_docs: { id: 'topic_scripts_docs', label: '文案与文档', folderName: '01_文案与文档', accent: '#2563EB' },
+  video_assets: { id: 'topic_video_assets', label: '视频与买量素材', folderName: '02_视频与素材', accent: '#EA580C' },
+  design_ae: { id: 'topic_design_ae', label: 'AE 工程与视觉设计', folderName: '03_工程与设计', accent: '#E11D48' },
+  code_dev: { id: 'topic_code_dev', label: '代码与开发工程', folderName: '04_代码与开发', accent: '#059669' },
+  packages_archive: { id: 'topic_packages_archive', label: '安装包与归档', folderName: '05_安装包与归档', accent: '#0D9488' },
+  shortcuts_tools: { id: 'topic_shortcuts_tools', label: '快捷方式与工具', folderName: '06_快捷方式', accent: '#0284C7' },
+  general: { id: 'topic_general', label: '通用资料与其他', folderName: '07_通用资料', accent: '#64748B' },
+};
+
 const TEXT_PREVIEW_EXTS = new Set([
-  '.txt', '.md', '.json', '.js', '.jsx', '.ts', '.tsx', '.css', '.scss', '.html',
+  '.txt', '.md', '.markdown', '.json', '.js', '.jsx', '.ts', '.tsx', '.css', '.scss', '.html',
   '.xml', '.yml', '.yaml', '.toml', '.py', '.go', '.rs', '.java', '.c', '.cpp',
-  '.h', '.cs', '.sql', '.csv', '.log', '.ini', '.conf', '.sh', '.ps1', '.bat', '.env',
+  '.h', '.cs', '.sql', '.csv', '.log', '.ini', '.conf', '.sh', '.ps1', '.bat', '.env', '.srt', '.vtt',
 ]);
 
 const IMAGE_PREVIEW_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.bmp', '.ico', '.avif']);
+const VIDEO_PREVIEW_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogg']);
+const AUDIO_PREVIEW_EXTS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg']);
+const PDF_PREVIEW_EXTS = new Set(['.pdf']);
+const DESIGN_PROJECT_EXTS = new Set(['.aep', '.prproj', '.psd', '.ai', '.fig', '.sketch', '.blend', '.c4d']);
+
+const MIME_BY_EXT = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ogg': 'audio/ogg',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+};
 
 let resolvedKnownPaths = null;
 
@@ -111,6 +164,103 @@ export function classifyFile(name, isDirectory) {
   return 'others';
 }
 
+export function inferSmartTopic(name, isDirectory, ext, innerSummary = null) {
+  const lower = name.toLowerCase();
+
+  // 1. Check specific file extensions first for non-directories
+  if (!isDirectory) {
+    if (DESIGN_PROJECT_EXTS.has(ext)) return 'design_ae';
+    if (CATEGORY_MAP.shortcuts.exts.has(ext)) return 'shortcuts_tools';
+    if (CATEGORY_MAP.code.exts.has(ext)) return 'code_dev';
+    if (CATEGORY_MAP.archives.exts.has(ext)) return 'packages_archive';
+    if (CATEGORY_MAP.documents.exts.has(ext)) return 'scripts_docs';
+    if (CATEGORY_MAP.images.exts.has(ext)) return 'design_ae';
+    if (CATEGORY_MAP.media.exts.has(ext)) return 'video_assets';
+  }
+
+  // 2. Semantic name rules (especially powerful for Chinese folders & projects!)
+  if (/(ae|after\s*effects|pr工程|工程文件|工程|特效|模板|收纳.*图|九图|海报|封面|设计|视觉|ui|fig|psd|blender|3d|建模|插画|立绘|角色图|分镜图|图片)/i.test(lower)) {
+    return 'design_ae';
+  }
+  if (/(文案|脚本|口播|文档|笔记|大纲|剧本|分镜|方案|报告|合同|资料|文章|小说|书|汇总|清单|表|ppt|word|pdf|doc)/i.test(lower)) {
+    return 'scripts_docs';
+  }
+  if (/(爆量|买量|素材|视频|剪辑|成片|录屏|抖音|快手|小红书|投放|音频|配音|音乐|bgm|video|movie|clip|media|footage)/i.test(lower)) {
+    return 'video_assets';
+  }
+  if (/(code|project|repo|src|dev|github|git|web|app|api|mcp|skill|plugin|script|python|node|前端|后端|代码|程序|开发|工具|脚本工具)/i.test(lower)) {
+    return 'code_dev';
+  }
+  if (/(download|下载|安装|setup|installer|软件|压缩|归档|备份|backup|archive|待清理|临时|temp|zip|rar)/i.test(lower)) {
+    return 'packages_archive';
+  }
+
+  // 3. Fallback to inspecting actual inner file distribution inside a folder!
+  if (isDirectory && innerSummary) {
+    if (innerSummary.hasDesignProject) return 'design_ae';
+    if (innerSummary.hasCodeProject) return 'code_dev';
+    const counts = innerSummary.counts;
+    const dominant = Object.entries(counts)
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1])[0];
+    if (dominant) {
+      const [domCat] = dominant;
+      if (domCat === 'documents') return 'scripts_docs';
+      if (domCat === 'images') return 'design_ae';
+      if (domCat === 'media') return 'video_assets';
+      if (domCat === 'code') return 'code_dev';
+      if (domCat === 'archives') return 'packages_archive';
+    }
+  }
+
+  return 'general';
+}
+
+function buildFolderSummaryHint(childCount, innerSummary) {
+  if (childCount === 0) return '空文件夹';
+  if (!innerSummary) return `${childCount} 项`;
+  const parts = [];
+  if (innerSummary.hasDesignProject) parts.push('含 AE/设计工程');
+  if (innerSummary.hasCodeProject) parts.push('代码工程');
+  const labelMap = {
+    documents: '文档',
+    images: '图片',
+    media: '音视频',
+    code: '代码',
+    archives: '压缩/安装包',
+    folders: '子目录',
+  };
+  const top = Object.entries(innerSummary.counts)
+    .filter(([, c]) => c > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2);
+  for (const [k, c] of top) {
+    if (labelMap[k]) parts.push(`${c} ${labelMap[k]}`);
+  }
+  return parts.length > 0 ? parts.slice(0, 2).join(' · ') : `${childCount} 项`;
+}
+
+export async function getAllWorkspacesWithPaths() {
+  const known = await getKnownWindowsPaths();
+  const state = await loadState();
+  return [
+    { id: 'desktop', name: '我的桌面', path: known.desktop, accent: '#2563EB' },
+    ...state.folders.map((f) => ({
+      id: f.id,
+      name: f.name,
+      path: f.path,
+      accent: f.accent || '#0D9488',
+    })),
+  ];
+}
+
+export async function resolveWorkspaceRoot(workspaceId) {
+  const known = await getKnownWindowsPaths();
+  if (workspaceId === 'desktop') return known.desktop;
+  const state = await loadState();
+  return state.folders.find((f) => f.id === workspaceId)?.path || null;
+}
+
 export async function getAllowedRoots() {
   const known = await getKnownWindowsPaths();
   const state = await loadState();
@@ -128,15 +278,37 @@ export async function isPathAllowed(targetPath) {
   return roots.some((root) => resolved === root || resolved.startsWith(root + path.sep));
 }
 
-export async function scanWorkspace(workspaceId, targetDir) {
-  const resolvedDir = path.resolve(targetDir);
+function buildFileFlags(isDirectory, ext, size) {
+  return {
+    canPreviewImage: !isDirectory && IMAGE_PREVIEW_EXTS.has(ext) && size < 25 * 1024 * 1024,
+    canPreviewText: !isDirectory && TEXT_PREVIEW_EXTS.has(ext) && size < 2 * 1024 * 1024,
+    canPreviewVideo: !isDirectory && VIDEO_PREVIEW_EXTS.has(ext),
+    canPreviewAudio: !isDirectory && AUDIO_PREVIEW_EXTS.has(ext),
+    canPreviewPdf: !isDirectory && PDF_PREVIEW_EXTS.has(ext),
+  };
+}
+
+export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
+  const resolvedRoot = path.resolve(rootDir);
+  const cleanSub = String(subPath || '').replace(/^[/\\]+/, '');
+  const resolvedDir = cleanSub ? path.resolve(resolvedRoot, cleanSub) : resolvedRoot;
+
+  // Ensure subfolder stays inside workspace root
+  if (
+    resolvedDir.toLowerCase() !== resolvedRoot.toLowerCase() &&
+    !resolvedDir.toLowerCase().startsWith(resolvedRoot.toLowerCase() + path.sep)
+  ) {
+    throw new Error('目标子目录超出工作区范围');
+  }
+
   const statDir = await fs.stat(resolvedDir);
   if (!statDir.isDirectory()) {
     throw new Error('目标路径不是有效文件夹');
   }
 
   const state = await loadState();
-  const shelfConfig = state.customShelves[workspaceId] || { shelves: [], assignments: {} };
+  const shelfScopeKey = cleanSub ? `${workspaceId}::${cleanSub.toLowerCase()}` : workspaceId;
+  const shelfConfig = state.customShelves[shelfScopeKey] || { shelves: [], assignments: {} };
   const entries = await fs.readdir(resolvedDir, { withFileTypes: true });
   const now = Date.now();
   const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
@@ -160,14 +332,28 @@ export async function scanWorkspace(workspaceId, targetDir) {
 
     let childCount = 0;
     let folderSize = 0;
+    let innerSummary = null;
+
     if (isDirectory) {
       try {
         const sub = await fs.readdir(fullPath, { withFileTypes: true });
         childCount = sub.length;
-        // Fast shallow size sample for visual treemap
-        const sample = sub.slice(0, 40);
+        const counts = { documents: 0, images: 0, media: 0, code: 0, archives: 0, folders: 0 };
+        let hasDesignProject = false;
+        let hasCodeProject = false;
+        const sample = sub.slice(0, 50);
         for (const s of sample) {
-          if (!s.isDirectory()) {
+          if (s.isDirectory()) {
+            counts.folders += 1;
+            if (s.name === '.git' || s.name === 'src') hasCodeProject = true;
+          } else {
+            const sExt = path.extname(s.name).toLowerCase();
+            if (DESIGN_PROJECT_EXTS.has(sExt)) hasDesignProject = true;
+            if (s.name === 'package.json' || s.name === 'pyproject.toml' || s.name === 'Cargo.toml') {
+              hasCodeProject = true;
+            }
+            const sc = classifyFile(s.name, false);
+            if (sc in counts) counts[sc] += 1;
             try {
               const ss = await fs.stat(path.join(fullPath, s.name));
               folderSize += ss.size;
@@ -176,6 +362,7 @@ export async function scanWorkspace(workspaceId, targetDir) {
             }
           }
         }
+        innerSummary = { counts, hasDesignProject, hasCodeProject };
       } catch {
         childCount = 0;
       }
@@ -184,42 +371,56 @@ export async function scanWorkspace(workspaceId, targetDir) {
     const size = isDirectory ? folderSize : stats.size;
     const mtimeMs = stats.mtimeMs;
     const isStale = now - mtimeMs > thirtyDaysMs;
+    const smartTopic = inferSmartTopic(entry.name, isDirectory, ext, innerSummary);
     const customShelfId = shelfConfig.assignments?.[entry.name] || null;
+    const relPath = path.relative(resolvedRoot, fullPath).replace(/\\/g, '/');
 
     items.push({
-      id: `${workspaceId}::${entry.name}`,
+      id: `${workspaceId}::${relPath}`,
       name: entry.name,
       path: fullPath,
+      relativePath: relPath,
       ext,
       isDirectory,
       category,
-      shelfId: customShelfId || category,
+      smartTopic,
+      summaryHint: isDirectory ? buildFolderSummaryHint(childCount, innerSummary) : '',
+      shelfId: customShelfId || smartTopic,
       size,
       childCount,
       mtimeMs,
       birthtimeMs: stats.birthtimeMs,
       isStale,
-      canPreviewImage: !isDirectory && IMAGE_PREVIEW_EXTS.has(ext) && size < 20 * 1024 * 1024,
-      canPreviewText: !isDirectory && TEXT_PREVIEW_EXTS.has(ext) && size < 512 * 1024,
+      ...buildFileFlags(isDirectory, ext, size),
     });
   }
 
-  // Compute stats & cleanliness score
+  // Breadcrumbs
+  const relSegments = cleanSub ? cleanSub.split(/[\\/]+/).filter(Boolean) : [];
+  const breadcrumbs = [{ label: '', subPath: '' }];
+  let acc = '';
+  for (const seg of relSegments) {
+    acc = acc ? `${acc}/${seg}` : seg;
+    breadcrumbs.push({ label: seg, subPath: acc });
+  }
+
   const totalFiles = items.filter((i) => !i.isDirectory).length;
   const totalFolders = items.filter((i) => i.isDirectory).length;
-  const totalSize = items.reduce((acc, i) => acc + i.size, 0);
+  const totalSize = items.reduce((acc2, i) => acc2 + i.size, 0);
   const staleCount = items.filter((i) => !i.isDirectory && i.isStale).length;
   const installerCount = items.filter((i) => i.category === 'archives').length;
   const categoryBreakdown = {};
+  const topicBreakdown = {};
   for (const item of items) {
-    if (!categoryBreakdown[item.category]) {
-      categoryBreakdown[item.category] = { count: 0, size: 0 };
-    }
+    if (!categoryBreakdown[item.category]) categoryBreakdown[item.category] = { count: 0, size: 0 };
     categoryBreakdown[item.category].count += 1;
     categoryBreakdown[item.category].size += item.size;
+
+    if (!topicBreakdown[item.smartTopic]) topicBreakdown[item.smartTopic] = { count: 0, size: 0 };
+    topicBreakdown[item.smartTopic].count += 1;
+    topicBreakdown[item.smartTopic].size += item.size;
   }
 
-  // Cleanliness score heuristic (0-100)
   const loosePenalty = Math.min(48, Math.max(0, totalFiles - 6) * 2.2);
   const stalePenalty = Math.min(24, staleCount * 2.5);
   const installerPenalty = Math.min(18, installerCount * 4.5);
@@ -231,7 +432,11 @@ export async function scanWorkspace(workspaceId, targetDir) {
 
   return {
     workspaceId,
+    shelfScopeKey,
+    rootPath: resolvedRoot,
     path: resolvedDir,
+    subPath: relSegments.join('/'),
+    breadcrumbs,
     scannedAt: Date.now(),
     items,
     customShelves: shelfConfig.shelves || [],
@@ -244,24 +449,348 @@ export async function scanWorkspace(workspaceId, targetDir) {
       installerCount,
       cleanlinessScore,
       categoryBreakdown,
+      topicBreakdown,
     },
     history: workspaceHistory,
   };
 }
 
+// Smart AI + Semantic Auto-Classify for current directory (folders + files!)
+export async function smartClassifyDirectory(workspaceId, rootDir, subPath = '') {
+  const scan = await scanWorkspace(workspaceId, rootDir, subPath);
+  const items = scan.items;
+  if (items.length === 0) {
+    return { usedAi: false, shelfCount: 0, classifiedCount: 0 };
+  }
+
+  const curioSettings = curioStore.getSettings?.() || {};
+  const canUseAi = Boolean(
+    curioSettings.aiEnabled && curioSettings.apiKey && curioSettings.apiBaseUrl && curioSettings.model
+  );
+
+  let aiGroups = null;
+  if (canUseAi) {
+    try {
+      const compactList = items.slice(0, 80).map((it) => ({
+        name: it.name,
+        type: it.isDirectory ? 'folder' : it.ext || 'file',
+        hint: it.summaryHint || it.category,
+      }));
+      const endpoint = `${String(curioSettings.apiBaseUrl).replace(/\/+$/, '')}/chat/completions`;
+      const prompt = `你是一个专业的文件与桌面空间整理专家。请将以下桌面/目录中的文件夹和文件，按业务主题智能归纳成 3~6 个清晰简短的中文分组（例如：文案与口播脚本、买量视频素材、AE与设计工程、项目与代码、常用工具与归档等）。
+要求：
+1. 每个文件/文件夹必须归入且仅归入一个分组；
+2. 分组名简洁直观（2~7个中文字），不要出现笼统的"文件夹"分组；
+3. 严格返回 JSON：{"groups":[{"name":"分组名","accent":"#2563EB","items":["准确原名1","准确原名2"]}]}
+accent 仅从 ["#2563EB","#EA580C","#E11D48","#059669","#0D9488","#D97706","#0284C7"] 中挑选且尽量不重复。
+
+待分类列表：
+${JSON.stringify(compactList)}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 18000);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${curioSettings.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: curioSettings.model,
+          temperature: 0.2,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        const rawText = data?.choices?.[0]?.message?.content || '';
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]);
+          if (Array.isArray(parsed.groups) && parsed.groups.length > 0) {
+            aiGroups = parsed.groups;
+          }
+        }
+      }
+    } catch {
+      aiGroups = null;
+    }
+  }
+
+  const state = await loadState();
+  const nextShelves = [];
+  const nextAssignments = {};
+  const knownNames = new Set(items.map((i) => i.name));
+
+  if (aiGroups) {
+    const assigned = new Set();
+    for (const g of aiGroups) {
+      if (!g?.name || !Array.isArray(g.items)) continue;
+      const validItems = g.items.filter((n) => knownNames.has(n) && !assigned.has(n));
+      if (validItems.length === 0) continue;
+      const shelfId = makeId('smart');
+      nextShelves.push({
+        id: shelfId,
+        name: String(g.name).trim().slice(0, 18),
+        accent: /^#[0-9a-fA-F]{6}$/.test(g.accent || '') ? g.accent : '#2563EB',
+      });
+      for (const fileName of validItems) {
+        nextAssignments[fileName] = shelfId;
+        assigned.add(fileName);
+      }
+    }
+    // Put any leftovers into semantic topic buckets
+    for (const item of items) {
+      if (!assigned.has(item.name)) {
+        nextAssignments[item.name] = item.smartTopic;
+      }
+    }
+  } else {
+    // Instant local semantic clustering (folders + files grouped by real topic!)
+    const byTopic = new Map();
+    for (const item of items) {
+      const t = item.smartTopic || 'general';
+      if (!byTopic.has(t)) byTopic.set(t, []);
+      byTopic.get(t).push(item.name);
+    }
+    for (const [topicKey, names] of byTopic.entries()) {
+      const meta = SMART_TOPICS[topicKey] || SMART_TOPICS.general;
+      const shelfId = makeId('smart');
+      nextShelves.push({ id: shelfId, name: meta.label, accent: meta.accent });
+      for (const n of names) nextAssignments[n] = shelfId;
+    }
+  }
+
+  state.customShelves[scan.shelfScopeKey] = {
+    shelves: nextShelves,
+    assignments: nextAssignments,
+  };
+  await saveState(state);
+
+  return {
+    usedAi: Boolean(aiGroups),
+    shelfCount: nextShelves.length,
+    classifiedCount: Object.keys(nextAssignments).length,
+  };
+}
+
+export async function resetWorkspaceShelves(shelfScopeKey) {
+  const state = await loadState();
+  delete state.customShelves[shelfScopeKey];
+  await saveState(state);
+}
+
+// Fast recursive deep search across subfolders or ALL mounted workspaces!
+export async function deepSearchFiles({
+  query = '',
+  scope = 'all',
+  category = 'all',
+  searchContent = false,
+  limit = 100,
+}) {
+  const q = String(query || '').trim().toLowerCase();
+  const allWorkspaces = await getAllWorkspacesWithPaths();
+  const targets =
+    scope === 'all'
+      ? allWorkspaces
+      : allWorkspaces.filter((w) => w.id === scope);
+
+  const results = [];
+  const maxDepth = 6;
+
+  async function walk(ws, rootDir, currentDir, depth) {
+    if (results.length >= limit || depth > maxDepth) return;
+    let entries;
+    try {
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (results.length >= limit) break;
+      const lower = entry.name.toLowerCase();
+      if (IGNORED_NAMES.has(lower) || entry.name.startsWith('~$')) continue;
+
+      const isDirectory = entry.isDirectory();
+      if (isDirectory && SEARCH_SKIP_DIRS.has(lower)) continue;
+
+      const fullPath = path.join(currentDir, entry.name);
+      const ext = isDirectory ? '' : path.extname(entry.name).toLowerCase();
+      const cat = classifyFile(entry.name, isDirectory);
+      const relPath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+      const parentRel = path.dirname(relPath).replace(/\\/g, '/');
+      const parentSubPath = parentRel === '.' ? '' : parentRel;
+
+      const catOk = category === 'all' || cat === category;
+      let matched = false;
+      let matchSnippet = '';
+
+      if (catOk) {
+        if (!q || lower.includes(q) || relPath.toLowerCase().includes(q)) {
+          matched = true;
+        } else if (searchContent && !isDirectory && TEXT_PREVIEW_EXTS.has(ext)) {
+          try {
+            const st = await fs.stat(fullPath);
+            if (st.size > 0 && st.size <= 300 * 1024) {
+              const content = await fs.readFile(fullPath, 'utf8');
+              const idx = content.toLowerCase().indexOf(q);
+              if (idx !== -1) {
+                matched = true;
+                const start = Math.max(0, idx - 26);
+                const end = Math.min(content.length, idx + q.length + 54);
+                matchSnippet = content.slice(start, end).replace(/\s+/g, ' ').trim();
+              }
+            }
+          } catch {
+            // skip unreadable
+          }
+        }
+      }
+
+      if (matched) {
+        try {
+          const st = await fs.stat(fullPath);
+          const size = isDirectory ? 0 : st.size;
+          results.push({
+            id: `${ws.id}::${relPath}`,
+            workspaceId: ws.id,
+            workspaceName: ws.name,
+            workspaceAccent: ws.accent,
+            name: entry.name,
+            path: fullPath,
+            relativePath: relPath,
+            parentSubPath,
+            ext,
+            isDirectory,
+            category: cat,
+            smartTopic: inferSmartTopic(entry.name, isDirectory, ext),
+            summaryHint: '',
+            shelfId: cat,
+            size,
+            childCount: 0,
+            mtimeMs: st.mtimeMs,
+            birthtimeMs: st.birthtimeMs,
+            isStale: Date.now() - st.mtimeMs > 30 * 24 * 60 * 60 * 1000,
+            matchSnippet,
+            ...buildFileFlags(isDirectory, ext, size),
+          });
+        } catch {
+          // ignore
+        }
+      }
+
+      if (isDirectory && depth < maxDepth) {
+        await walk(ws, rootDir, fullPath, depth + 1);
+      }
+    }
+  }
+
+  for (const ws of targets) {
+    if (!ws.path || !existsSync(ws.path)) continue;
+    await walk(ws, path.resolve(ws.path), path.resolve(ws.path), 0);
+  }
+
+  // Sort: exact name matches first, then most recently modified
+  results.sort((a, b) => {
+    const aName = q && a.name.toLowerCase().includes(q) ? 1 : 0;
+    const bName = q && b.name.toLowerCase().includes(q) ? 1 : 0;
+    if (aName !== bName) return bName - aName;
+    return b.mtimeMs - a.mtimeMs;
+  });
+
+  return { query, scope, total: results.length, results };
+}
+
 export async function readTextPreview(targetPath) {
   const allowed = await isPathAllowed(targetPath);
   if (!allowed) throw new Error('无权访问该路径');
+  const MAX_BYTES = 2 * 1024 * 1024;
+  const st = await fs.stat(targetPath);
+  const readSize = Math.min(st.size, MAX_BYTES);
   const fd = await fs.open(targetPath, 'r');
   try {
-    const buf = Buffer.alloc(32768);
-    const { bytesRead } = await fd.read(buf, 0, 32768, 0);
+    const buf = Buffer.alloc(readSize);
+    const { bytesRead } = await fd.read(buf, 0, readSize, 0);
     return {
       content: buf.subarray(0, bytesRead).toString('utf8'),
-      truncated: bytesRead === 32768,
+      truncated: st.size > MAX_BYTES,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
     };
   } finally {
     await fd.close();
+  }
+}
+
+export async function writeTextFile(targetPath, content) {
+  const allowed = await isPathAllowed(targetPath);
+  if (!allowed) throw new Error('无权修改该路径下的文件');
+  const ext = path.extname(targetPath).toLowerCase();
+  if (ext && !TEXT_PREVIEW_EXTS.has(ext)) {
+    throw new Error(`暂不支持在线保存 ${ext} 类型文件`);
+  }
+  await fs.writeFile(targetPath, String(content ?? ''), 'utf8');
+  const st = await fs.stat(targetPath);
+  return {
+    ok: true,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+  };
+}
+
+export async function createNewTextFile(parentDir, fileName, initialContent = '') {
+  const allowed = await isPathAllowed(parentDir);
+  if (!allowed) throw new Error('无权在此目录创建文件');
+  let cleanName = String(fileName || '').replace(/[<>:"/\\|?*]/g, '').trim();
+  if (!cleanName) throw new Error('文件名不能为空');
+  if (!path.extname(cleanName)) cleanName = `${cleanName}.txt`;
+  const fullPath = path.join(parentDir, cleanName);
+  if (existsSync(fullPath)) throw new Error('同名文件已存在');
+  await fs.writeFile(fullPath, String(initialContent || ''), 'utf8');
+  const st = await fs.stat(fullPath);
+  const ext = path.extname(cleanName).toLowerCase();
+  return {
+    path: fullPath,
+    name: cleanName,
+    ext,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+  };
+}
+
+export function streamMediaFile(req, res, targetPath) {
+  const resolved = path.resolve(targetPath);
+  const stat = statSync(resolved);
+  const fileSize = stat.size;
+  const ext = path.extname(resolved).toLowerCase();
+  const contentType = MIME_BY_EXT[ext] || 'application/octet-stream';
+  const range = req.headers.range;
+
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + 1024 * 1024 * 4 - 1, fileSize - 1);
+    const safeStart = Number.isNaN(start) ? 0 : Math.min(start, fileSize - 1);
+    const safeEnd = Number.isNaN(end) ? fileSize - 1 : Math.min(end, fileSize - 1);
+    const chunkSize = safeEnd - safeStart + 1;
+
+    res.writeHead(206, {
+      'Content-Range': `bytes ${safeStart}-${safeEnd}/${fileSize}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': chunkSize,
+      'Content-Type': contentType,
+    });
+    createReadStream(resolved, { start: safeStart, end: safeEnd }).pipe(res);
+  } else {
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+    });
+    createReadStream(resolved).pipe(res);
   }
 }
 
@@ -341,57 +870,68 @@ async function resolveCollisionFreeDest(destPath) {
   return path.join(dir, `${base}_${Date.now()}${ext}`);
 }
 
-export async function previewOrganizePlan(workspaceId, dirPath, strategy = 'by-type') {
-  const scan = await scanWorkspace(workspaceId, dirPath);
+export async function previewOrganizePlan(workspaceId, rootDir, strategy = 'by-semantic', subPath = '') {
+  const scan = await scanWorkspace(workspaceId, rootDir, subPath);
+  const dirPath = scan.path;
   const state = await loadState();
-  const customShelfList = state.customShelves[workspaceId]?.shelves || [];
+  const customShelfList = state.customShelves[scan.shelfScopeKey]?.shelves || [];
   const customShelfMap = Object.fromEntries(customShelfList.map((s) => [s.id, s.name]));
 
-  const looseFiles = scan.items.filter((i) => !i.isDirectory);
   const groupMap = new Map();
+  const candidates =
+    strategy === 'by-semantic' || strategy === 'sync-shelves'
+      ? scan.items.filter((i) => !Object.values(SMART_TOPICS).some((t) => t.folderName === i.name))
+      : scan.items.filter((i) => !i.isDirectory);
 
-  for (const file of looseFiles) {
+  for (const item of candidates) {
     let targetFolder = null;
     let groupReason = '';
 
-    if (strategy === 'by-type') {
-      if (file.category === 'shortcuts') continue; // Keep desktop shortcuts untouched by default unless custom
-      const cfg = CATEGORY_MAP[file.category];
+    if (strategy === 'by-semantic') {
+      if (item.category === 'shortcuts') continue;
+      const meta = SMART_TOPICS[item.smartTopic] || SMART_TOPICS.general;
+      if (item.isDirectory && item.name === meta.folderName) continue;
+      targetFolder = meta.folderName;
+      groupReason = `智能主题 · ${meta.label}`;
+    } else if (strategy === 'by-type') {
+      if (item.category === 'shortcuts') continue;
+      const cfg = CATEGORY_MAP[item.category];
       targetFolder = cfg ? cfg.folderName : '07_其他文件';
       groupReason = cfg ? cfg.label : '其他文件';
     } else if (strategy === 'by-type-all') {
-      const cfg = CATEGORY_MAP[file.category];
+      const cfg = CATEGORY_MAP[item.category];
       targetFolder = cfg ? cfg.folderName : '07_其他文件';
       groupReason = cfg ? cfg.label : '其他文件';
     } else if (strategy === 'by-month') {
-      const d = new Date(file.mtimeMs);
+      const d = new Date(item.mtimeMs);
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       targetFolder = `按月归档_${ym}`;
       groupReason = `${d.getFullYear()}年${d.getMonth() + 1}月修改`;
     } else if (strategy === 'clean-clutter') {
-      if (file.category === 'archives' || file.isStale) {
-        targetFolder = file.category === 'archives' ? '待清理_安装包与压缩包' : '待清理_30天未改动';
-        groupReason = file.category === 'archives' ? '安装包 / 压缩包' : '超过 30 天未访问';
+      if (item.category === 'archives' || item.isStale) {
+        targetFolder = item.category === 'archives' ? '待清理_安装包与压缩包' : '待清理_30天未改动';
+        groupReason = item.category === 'archives' ? '安装包 / 压缩包' : '超过 30 天未访问';
       } else {
         continue;
       }
     } else if (strategy === 'sync-shelves') {
-      const customName = customShelfMap[file.shelfId];
+      const customName = customShelfMap[item.shelfId];
       if (customName) {
+        if (item.isDirectory && item.name === customName) continue;
         targetFolder = customName;
-        groupReason = `自定义收纳盒 · ${customName}`;
-      } else if (CATEGORY_MAP[file.shelfId]) {
-        targetFolder = CATEGORY_MAP[file.shelfId].folderName;
-        groupReason = CATEGORY_MAP[file.shelfId].label;
+        groupReason = `收纳盒 · ${customName}`;
+      } else if (SMART_TOPICS[item.shelfId]) {
+        targetFolder = SMART_TOPICS[item.shelfId].folderName;
+        groupReason = SMART_TOPICS[item.shelfId].label;
       } else {
-        targetFolder = '07_其他文件';
-        groupReason = '其他文件';
+        continue;
       }
     }
 
     if (!targetFolder) continue;
     const destDir = path.join(dirPath, targetFolder);
-    const destPath = path.join(destDir, file.name);
+    const destPath = path.join(destDir, item.name);
+    if (path.resolve(item.path).toLowerCase() === path.resolve(destDir).toLowerCase()) continue;
 
     if (!groupMap.has(targetFolder)) {
       groupMap.set(targetFolder, {
@@ -402,12 +942,13 @@ export async function previewOrganizePlan(workspaceId, dirPath, strategy = 'by-t
       });
     }
     groupMap.get(targetFolder).files.push({
-      name: file.name,
-      from: file.path,
+      name: item.name,
+      from: item.path,
       to: destPath,
-      size: file.size,
-      ext: file.ext,
-      category: file.category,
+      size: item.size,
+      ext: item.ext,
+      category: item.category,
+      isDirectory: item.isDirectory,
     });
   }
 
@@ -497,7 +1038,6 @@ export async function undoOrganizeBatch(batchId) {
     }
   }
 
-  // Clean up empty folders that were created during that batch
   for (const dir of batch.createdDirs || []) {
     try {
       const remaining = await fs.readdir(dir);
@@ -505,7 +1045,7 @@ export async function undoOrganizeBatch(batchId) {
         await fs.rmdir(dir);
       }
     } catch {
-      // ignore non-empty or missing
+      // ignore
     }
   }
 
