@@ -9,17 +9,29 @@ $ErrorActionPreference = 'SilentlyContinue'
 $agentDir = $PSScriptRoot
 $agentScript = Join-Path $agentDir 'deskcraft-agent.mjs'
 $configPath = Join-Path $agentDir 'agent-config.json'
+$isSilent = ($args -contains '--silent')
+$isReplace = ($args -contains '--replace')
 
-# Single instance guard via Mutex
+# Single instance guard via Mutex (retries silently when hot-restarting via --replace)
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Global\DeskCraftRemoteAgentTrayMutex', [ref]$createdNew)
+$mutex = $null
+$maxAttempts = if ($isReplace) { 14 } else { 1 }
+for ($attempt = 0; $attempt -lt $maxAttempts; $attempt++) {
+  $mutex = New-Object System.Threading.Mutex($true, 'Global\DeskCraftRemoteAgentTrayMutex', [ref]$createdNew)
+  if ($createdNew) { break }
+  $mutex.Dispose()
+  if ($isReplace) { Start-Sleep -Milliseconds 350 }
+}
+
 if (-not $createdNew) {
-  [System.Windows.Forms.MessageBox]::Show(
-    '拾境远程协同节点已在右下角系统托盘运行中，请直接点击托盘图标打开面板。',
-    '拾境 DeskCraft 远程节点',
-    [System.Windows.Forms.MessageBoxButtons]::OK,
-    [System.Windows.Forms.MessageBoxIcon]::Information
-  ) | Out-Null
+  if (-not $isSilent -and -not $isReplace) {
+    [System.Windows.Forms.MessageBox]::Show(
+      '拾境远程协同节点已在右下角系统托盘运行中，请直接点击托盘图标打开面板。',
+      '拾境 DeskCraft 远程节点',
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Information
+    ) | Out-Null
+  }
   exit 0
 }
 
@@ -37,17 +49,18 @@ function Invoke-PanelApi {
   param(
     [string]$Path,
     [string]$Method = 'GET',
-    [hashtable]$Body = $null
+    [hashtable]$Body = $null,
+    [int]$TimeoutSec = 10
   )
   $port = Get-AgentPort
   $uri = "http://127.0.0.1:$port$Path"
   try {
     if ($Body -ne $null) {
-      $json = $Body | ConvertTo-Json -Depth 5 -Compress
+      $json = $Body | ConvertTo-Json -Depth 6 -Compress
       $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
-      return Invoke-RestMethod -Uri $uri -Method $Method -Body $bytes -ContentType 'application/json; charset=utf-8' -TimeoutSec 6
+      return Invoke-RestMethod -Uri $uri -Method $Method -Body $bytes -ContentType 'application/json; charset=utf-8' -TimeoutSec $TimeoutSec
     } else {
-      return Invoke-RestMethod -Uri $uri -Method $Method -TimeoutSec 6
+      return Invoke-RestMethod -Uri $uri -Method $Method -TimeoutSec $TimeoutSec
     }
   } catch {
     return $null
@@ -88,11 +101,11 @@ $script:nodeProc = Start-AgentProcess
 Start-Sleep -Milliseconds 850
 
 # =========================================================================
-# Native Floating Tray Popover Window (Right above bottom-right taskbar!)
+# Native Floating Tray Popover Window (Compact 2-Tab Architecture)
 # =========================================================================
 $fontBase = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
-$fontBold = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5, [System.Drawing.FontStyle]::Bold)
-$fontTitle = New-Object System.Drawing.Font('Microsoft YaHei UI', 11, [System.Drawing.FontStyle]::Bold)
+$fontBold = New-Object System.Drawing.Font('Microsoft YaHei UI', 9, [System.Drawing.FontStyle]::Bold)
+$fontTitle = New-Object System.Drawing.Font('Microsoft YaHei UI', 10.5, [System.Drawing.FontStyle]::Bold)
 $fontSmall = New-Object System.Drawing.Font('Microsoft YaHei UI', 8)
 $fontMono = New-Object System.Drawing.Font('Consolas', 8.5)
 
@@ -101,14 +114,16 @@ $cCard = [System.Drawing.Color]::White
 $cInk = [System.Drawing.Color]::FromArgb(15, 23, 42)
 $cSub = [System.Drawing.Color]::FromArgb(71, 85, 105)
 $cMuted = [System.Drawing.Color]::FromArgb(100, 116, 139)
+$cBorder = [System.Drawing.Color]::FromArgb(203, 213, 225)
 $cBlue = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$cBlueSoft = [System.Drawing.Color]::FromArgb(239, 246, 255)
 $cGreen = [System.Drawing.Color]::FromArgb(5, 150, 105)
 $cDark = [System.Drawing.Color]::FromArgb(15, 23, 42)
 $cRose = [System.Drawing.Color]::FromArgb(225, 29, 72)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = '拾境 DeskCraft 远程协同节点'
-$form.Size = New-Object System.Drawing.Size(432, 696)
+$form.Size = New-Object System.Drawing.Size(436, 628)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
 $form.ShowInTaskbar = $false
@@ -116,10 +131,9 @@ $form.TopMost = $true
 $form.BackColor = $cBg
 $form.Font = $fontBase
 
-# Subtle 1px outer architectural border
 $form.Add_Paint({
   param($s, $e)
-  $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(203, 213, 225), 1)
+  $pen = New-Object System.Drawing.Pen($cBorder, 1)
   $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
   $pen.Dispose()
 })
@@ -127,7 +141,7 @@ $form.Add_Paint({
 # Header Bar
 $header = New-Object System.Windows.Forms.Panel
 $header.Location = New-Object System.Drawing.Point(1, 1)
-$header.Size = New-Object System.Drawing.Size(430, 56)
+$header.Size = New-Object System.Drawing.Size(434, 54)
 $header.BackColor = $cCard
 $form.Controls.Add($header)
 
@@ -137,7 +151,7 @@ $logoLbl.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 12, [System
 $logoLbl.ForeColor = [System.Drawing.Color]::White
 $logoLbl.BackColor = $cBlue
 $logoLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-$logoLbl.Location = New-Object System.Drawing.Point(16, 11)
+$logoLbl.Location = New-Object System.Drawing.Point(14, 10)
 $logoLbl.Size = New-Object System.Drawing.Size(34, 34)
 $header.Controls.Add($logoLbl)
 
@@ -145,16 +159,16 @@ $titleLbl = New-Object System.Windows.Forms.Label
 $titleLbl.Text = '拾境 · 远程协同节点'
 $titleLbl.Font = $fontTitle
 $titleLbl.ForeColor = $cInk
-$titleLbl.Location = New-Object System.Drawing.Point(60, 9)
-$titleLbl.Size = New-Object System.Drawing.Size(210, 22)
+$titleLbl.Location = New-Object System.Drawing.Point(58, 8)
+$titleLbl.Size = New-Object System.Drawing.Size(210, 20)
 $header.Controls.Add($titleLbl)
 
 $statusLbl = New-Object System.Windows.Forms.Label
 $statusLbl.Text = '● 运行中 · 端口 3848'
 $statusLbl.Font = $fontSmall
 $statusLbl.ForeColor = $cGreen
-$statusLbl.Location = New-Object System.Drawing.Point(60, 31)
-$statusLbl.Size = New-Object System.Drawing.Size(240, 18)
+$statusLbl.Location = New-Object System.Drawing.Point(58, 30)
+$statusLbl.Size = New-Object System.Drawing.Size(320, 16)
 $header.Controls.Add($statusLbl)
 
 $btnClose = New-Object System.Windows.Forms.Button
@@ -163,129 +177,259 @@ $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnClose.FlatAppearance.BorderSize = 0
 $btnClose.ForeColor = $cMuted
 $btnClose.BackColor = $cCard
-$btnClose.Location = New-Object System.Drawing.Point(388, 12)
+$btnClose.Location = New-Object System.Drawing.Point(392, 11)
 $btnClose.Size = New-Object System.Drawing.Size(30, 30)
 $btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnClose.Add_Click({ $form.Hide() })
 $header.Controls.Add($btnClose)
+
+# 2-Tab Navigation Bar
+$tabBar = New-Object System.Windows.Forms.Panel
+$tabBar.Location = New-Object System.Drawing.Point(14, 62)
+$tabBar.Size = New-Object System.Drawing.Size(408, 34)
+$tabBar.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+$form.Controls.Add($tabBar)
+
+$btnTabDeploy = New-Object System.Windows.Forms.Button
+$btnTabDeploy.Text = '一键部署与同步'
+$btnTabDeploy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnTabDeploy.FlatAppearance.BorderSize = 0
+$btnTabDeploy.Font = $fontBold
+$btnTabDeploy.Location = New-Object System.Drawing.Point(3, 3)
+$btnTabDeploy.Size = New-Object System.Drawing.Size(200, 28)
+$btnTabDeploy.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabBar.Controls.Add($btnTabDeploy)
+
+$btnTabConfig = New-Object System.Windows.Forms.Button
+$btnTabConfig.Text = '本机参数与 Y 盘挂载'
+$btnTabConfig.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnTabConfig.FlatAppearance.BorderSize = 0
+$btnTabConfig.Font = $fontBold
+$btnTabConfig.Location = New-Object System.Drawing.Point(205, 3)
+$btnTabConfig.Size = New-Object System.Drawing.Size(200, 28)
+$btnTabConfig.Cursor = [System.Windows.Forms.Cursors]::Hand
+$tabBar.Controls.Add($btnTabConfig)
 
 # Toast Feedback Strip
 $toastLbl = New-Object System.Windows.Forms.Label
 $toastLbl.Text = ''
 $toastLbl.Font = $fontSmall
 $toastLbl.ForeColor = $cBlue
-$toastLbl.Location = New-Object System.Drawing.Point(16, 60)
-$toastLbl.Size = New-Object System.Drawing.Size(400, 18)
+$toastLbl.Location = New-Object System.Drawing.Point(14, 100)
+$toastLbl.Size = New-Object System.Drawing.Size(408, 28)
 $form.Controls.Add($toastLbl)
 
 function Show-Feedback([string]$msg, [bool]$isError = $false) {
   $toastLbl.ForeColor = if ($isError) { $cRose } else { $cGreen }
   $toastLbl.Text = $msg
+  $form.Refresh()
 }
 
-# --- Card 1: One-Click Connection String ---
-$cardConn = New-Object System.Windows.Forms.Panel
-$cardConn.Location = New-Object System.Drawing.Point(14, 80)
-$cardConn.Size = New-Object System.Drawing.Size(404, 118)
-$cardConn.BackColor = $cCard
-$form.Controls.Add($cardConn)
+# =========================================================================
+# TAB 1 PANEL: One-Click Tailscale Deploy / Push Updates + Clipboard Sync
+# =========================================================================
+$panelDeploy = New-Object System.Windows.Forms.Panel
+$panelDeploy.Location = New-Object System.Drawing.Point(14, 130)
+$panelDeploy.Size = New-Object System.Drawing.Size(408, 434)
+$panelDeploy.BackColor = $cBg
+$form.Controls.Add($panelDeploy)
 
-$lblConnTitle = New-Object System.Windows.Forms.Label
-$lblConnTitle.Text = '本机一键连接串（粘贴到主前端或另一台电脑）'
-$lblConnTitle.Font = $fontBold
-$lblConnTitle.ForeColor = $cInk
-$lblConnTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblConnTitle.Size = New-Object System.Drawing.Size(376, 20)
-$cardConn.Controls.Add($lblConnTitle)
+# Card 1A: One-Click Deploy / Push Update to Target Tailscale PC
+$cardDeploy = New-Object System.Windows.Forms.Panel
+$cardDeploy.Location = New-Object System.Drawing.Point(0, 0)
+$cardDeploy.Size = New-Object System.Drawing.Size(408, 224)
+$cardDeploy.BackColor = $cCard
+$panelDeploy.Controls.Add($cardDeploy)
 
-$txtConn = New-Object System.Windows.Forms.TextBox
-$txtConn.ReadOnly = $true
-$txtConn.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$txtConn.BackColor = $cDark
-$txtConn.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-$txtConn.Font = $fontMono
-$txtConn.Location = New-Object System.Drawing.Point(14, 35)
-$txtConn.Size = New-Object System.Drawing.Size(376, 24)
-$cardConn.Controls.Add($txtConn)
+$lblDepTitle = New-Object System.Windows.Forms.Label
+$lblDepTitle.Text = '一键部署 / 推送更新到另一台电脑（装入 Documents）'
+$lblDepTitle.Font = $fontBold
+$lblDepTitle.ForeColor = $cInk
+$lblDepTitle.Location = New-Object System.Drawing.Point(14, 10)
+$lblDepTitle.Size = New-Object System.Drawing.Size(380, 20)
+$cardDeploy.Controls.Add($lblDepTitle)
 
-$btnCopyConn = New-Object System.Windows.Forms.Button
-$btnCopyConn.Text = '复制连接串'
-$btnCopyConn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnCopyConn.FlatAppearance.BorderSize = 0
-$btnCopyConn.BackColor = $cBlue
-$btnCopyConn.ForeColor = [System.Drawing.Color]::White
-$btnCopyConn.Font = $fontBold
-$btnCopyConn.Location = New-Object System.Drawing.Point(14, 70)
-$btnCopyConn.Size = New-Object System.Drawing.Size(268, 34)
-$btnCopyConn.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnCopyConn.Add_Click({
-  if ($txtConn.Text) {
-    [System.Windows.Forms.Clipboard]::SetText($txtConn.Text)
-    Show-Feedback '✓ 已复制本机连接串，直接粘贴到另一台电脑即可配对'
+$lblDepSub = New-Object System.Windows.Forms.Label
+$lblDepSub.Text = '填入目标电脑 Tailscale IP 或主机名（如 harness 或 100.x.y.z，可选 用户名@地址）：'
+$lblDepSub.Font = $fontSmall
+$lblDepSub.ForeColor = $cMuted
+$lblDepSub.Location = New-Object System.Drawing.Point(14, 32)
+$lblDepSub.Size = New-Object System.Drawing.Size(380, 18)
+$cardDeploy.Controls.Add($lblDepSub)
+
+$txtTarget = New-Object System.Windows.Forms.TextBox
+$txtTarget.Font = $fontMono
+$txtTarget.Location = New-Object System.Drawing.Point(14, 54)
+$txtTarget.Size = New-Object System.Drawing.Size(380, 24)
+$cardDeploy.Controls.Add($txtTarget)
+
+$chkMountPeer = New-Object System.Windows.Forms.CheckBox
+$chkMountPeer.Text = '首次部署时自动把本机挂为对方资源管理器 Y: 盘'
+$chkMountPeer.ForeColor = $cSub
+$chkMountPeer.Checked = $false
+$chkMountPeer.Location = New-Object System.Drawing.Point(14, 84)
+$chkMountPeer.Size = New-Object System.Drawing.Size(380, 20)
+$cardDeploy.Controls.Add($chkMountPeer)
+
+$btnDeployOne = New-Object System.Windows.Forms.Button
+$btnDeployOne.Text = '一键部署 / 推送更新并建立连接'
+$btnDeployOne.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnDeployOne.FlatAppearance.BorderSize = 0
+$btnDeployOne.BackColor = $cBlue
+$btnDeployOne.ForeColor = [System.Drawing.Color]::White
+$btnDeployOne.Font = $fontBold
+$btnDeployOne.Location = New-Object System.Drawing.Point(14, 110)
+$btnDeployOne.Size = New-Object System.Drawing.Size(380, 34)
+$btnDeployOne.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnDeployOne.Add_Click({
+  $target = $txtTarget.Text.Trim()
+  if (-not $target) {
+    Show-Feedback '请先输入目标电脑的 Tailscale 地址（例如 harness 或 100.x.y.z）' $true
+    return
   }
-})
-$cardConn.Controls.Add($btnCopyConn)
+  $btnDeployOne.Enabled = $false
+  $btnDeployOne.Text = '正在探测并部署 / 推送更新...'
+  Show-Feedback "正在连接 $target 并推送最新节点程序..."
+  $body = @{ target = $target }
+  if ($chkMountPeer.Checked) { $body.mountDrive = 'Y' }
+  $res = Invoke-PanelApi -Path '/panel-api/deploy-target' -Method 'POST' -Body $body -TimeoutSec 65
+  $btnDeployOne.Enabled = $true
+  $btnDeployOne.Text = '一键部署 / 推送更新并建立连接'
 
-$btnRegen = New-Object System.Windows.Forms.Button
-$btnRegen.Text = '重置密钥'
-$btnRegen.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnRegen.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
-$btnRegen.BackColor = $cCard
-$btnRegen.ForeColor = $cSub
-$btnRegen.Location = New-Object System.Drawing.Point(290, 70)
-$btnRegen.Size = New-Object System.Drawing.Size(100, 34)
-$btnRegen.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnRegen.Add_Click({
-  $r = Invoke-PanelApi -Path '/panel-api/regenerate-token' -Method 'POST'
-  if ($r.ok) {
+  if (-not $res) {
+    Show-Feedback '调用本机部署接口超时或失败，请确认本机节点运行正常' $true
+    return
+  }
+  if ($res.mode -eq 'push-update' -or $res.mode -eq 'ssh-install') {
+    $lblDeployHint.ForeColor = $cGreen
+    $lblDeployHint.Text = "✓ $($res.message)"
+    Show-Feedback "✓ $($res.message)"
     Refresh-PanelData
-    Show-Feedback '✓ 已生成新的访问密钥 Token'
+  } elseif ($res.mode -eq 'bootstrap-needed') {
+    if ($res.oneLineCmd) {
+      [System.Windows.Forms.Clipboard]::SetText([string]$res.oneLineCmd)
+    }
+    $lblDeployHint.ForeColor = $cBlue
+    $lblDeployHint.Text = "首次部署命令已自动复制！在对方 PowerShell 粘贴运行一次（或双击桌面脚本）即装入 Documents 并自动回连，以后更新一键直推。"
+    Show-Feedback "✓ 已复制首次部署命令并生成桌面脚本！"
+    if ($res.batPath -and (Test-Path $res.batPath)) {
+      Start-Process explorer.exe -ArgumentList "/select,`"$($res.batPath)`""
+    }
+  } else {
+    Show-Feedback ($res.error -or '部署失败，请检查 Tailscale 连通性') $true
   }
 })
-$cardConn.Controls.Add($btnRegen)
+$cardDeploy.Controls.Add($btnDeployOne)
 
-# --- Card 2: Seamless Bidirectional Clipboard Sync ---
+$btnPushAll = New-Object System.Windows.Forms.Button
+$btnPushAll.Text = '推送更新到全部已配对电脑'
+$btnPushAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnPushAll.FlatAppearance.BorderSize = 0
+$btnPushAll.BackColor = $cDark
+$btnPushAll.ForeColor = [System.Drawing.Color]::White
+$btnPushAll.Font = $fontBold
+$btnPushAll.Location = New-Object System.Drawing.Point(14, 150)
+$btnPushAll.Size = New-Object System.Drawing.Size(210, 30)
+$btnPushAll.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnPushAll.Add_Click({
+  $btnPushAll.Enabled = $false
+  Show-Feedback '正在向全部已配对电脑推送最新代码并静默重启...'
+  $res = Invoke-PanelApi -Path '/panel-api/push-all-updates' -Method 'POST' -Body @{} -TimeoutSec 35
+  $btnPushAll.Enabled = $true
+  if ($res -and $res.ok) {
+    $lblDeployHint.ForeColor = $cGreen
+    $lblDeployHint.Text = "✓ $($res.message)"
+    Show-Feedback "✓ $($res.message)"
+    Refresh-PanelData
+  } else {
+    Show-Feedback '暂无可直推的在线已配对电脑，请先填入地址部署一次' $true
+  }
+})
+$cardDeploy.Controls.Add($btnPushAll)
+
+$btnCopyBoot = New-Object System.Windows.Forms.Button
+$btnCopyBoot.Text = '复制首次安装命令'
+$btnCopyBoot.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCopyBoot.FlatAppearance.BorderColor = $cBorder
+$btnCopyBoot.BackColor = $cCard
+$btnCopyBoot.ForeColor = $cSub
+$btnCopyBoot.Location = New-Object System.Drawing.Point(232, 150)
+$btnCopyBoot.Size = New-Object System.Drawing.Size(162, 30)
+$btnCopyBoot.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnCopyBoot.Add_Click({
+  $qs = if ($chkMountPeer.Checked) { '?mountDrive=Y' } else { '' }
+  $res = Invoke-PanelApi -Path "/panel-api/bootstrap-command$qs" -Method 'GET'
+  if ($res -and $res.oneLineCmd) {
+    [System.Windows.Forms.Clipboard]::SetText([string]$res.oneLineCmd)
+    Show-Feedback '✓ 已复制一行 PowerShell 部署命令，去另一台电脑粘贴运行即可自动安装到 Documents 并配对！'
+  } else {
+    Show-Feedback '获取安装命令失败' $true
+  }
+})
+$cardDeploy.Controls.Add($btnCopyBoot)
+
+$lblDeployHint = New-Object System.Windows.Forms.Label
+$lblDeployHint.Text = '支持直推秒级更新（已装节点）、SSH 全自动部署，以及新电脑一行命令自动装入 Documents 并回连。'
+$lblDeployHint.Font = $fontSmall
+$lblDeployHint.ForeColor = $cMuted
+$lblDeployHint.Location = New-Object System.Drawing.Point(14, 186)
+$lblDeployHint.Size = New-Object System.Drawing.Size(380, 32)
+$cardDeploy.Controls.Add($lblDeployHint)
+
+# Card 1B: Paired Computers, Seamless Clipboard & Pull Update (on child PC)
 $cardClip = New-Object System.Windows.Forms.Panel
-$cardClip.Location = New-Object System.Drawing.Point(14, 208)
-$cardClip.Size = New-Object System.Drawing.Size(404, 140)
+$cardClip.Location = New-Object System.Drawing.Point(0, 234)
+$cardClip.Size = New-Object System.Drawing.Size(408, 196)
 $cardClip.BackColor = $cCard
-$form.Controls.Add($cardClip)
+$panelDeploy.Controls.Add($cardClip)
 
 $lblClipTitle = New-Object System.Windows.Forms.Label
-$lblClipTitle.Text = '跨电脑无缝剪贴板同步（Ctrl+C / 截图双向互通）'
+$lblClipTitle.Text = '已配对电脑 & 无缝剪贴板同步（Ctrl+C / 截图互通）'
 $lblClipTitle.Font = $fontBold
 $lblClipTitle.ForeColor = $cInk
 $lblClipTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblClipTitle.Size = New-Object System.Drawing.Size(376, 20)
+$lblClipTitle.Size = New-Object System.Drawing.Size(380, 20)
 $cardClip.Controls.Add($lblClipTitle)
 
 $chkClip = New-Object System.Windows.Forms.CheckBox
-$chkClip.Text = '开启无缝双向同步（文字与截图自动推送到配对电脑）'
+$chkClip.Text = '开启无缝双向剪贴板同步（文字与截图自动推送到配对电脑）'
 $chkClip.ForeColor = $cSub
 $chkClip.Location = New-Object System.Drawing.Point(14, 34)
-$chkClip.Size = New-Object System.Drawing.Size(376, 22)
+$chkClip.Size = New-Object System.Drawing.Size(380, 22)
+$chkClip.Add_Click({
+  $null = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{ clipboardSync = $chkClip.Checked }
+  Show-Feedback $(if ($chkClip.Checked) { '✓ 已开启无缝双向剪贴板同步' } else { '已暂停剪贴板自动同步' })
+})
 $cardClip.Controls.Add($chkClip)
+
+$lblPeerStatus = New-Object System.Windows.Forms.Label
+$lblPeerStatus.Text = '当前未配对其他电脑（使用上方一键部署，或在下方手动粘贴连接串）'
+$lblPeerStatus.Font = $fontSmall
+$lblPeerStatus.ForeColor = $cMuted
+$lblPeerStatus.Location = New-Object System.Drawing.Point(14, 60)
+$lblPeerStatus.Size = New-Object System.Drawing.Size(380, 34)
+$cardClip.Controls.Add($lblPeerStatus)
 
 $txtPeer = New-Object System.Windows.Forms.TextBox
 $txtPeer.Font = $fontMono
-$txtPeer.Location = New-Object System.Drawing.Point(14, 64)
-$txtPeer.Size = New-Object System.Drawing.Size(276, 24)
+$txtPeer.Location = New-Object System.Drawing.Point(14, 100)
+$txtPeer.Size = New-Object System.Drawing.Size(280, 24)
 $cardClip.Controls.Add($txtPeer)
 
 $btnPair = New-Object System.Windows.Forms.Button
-$btnPair.Text = '双向配对'
+$btnPair.Text = '手动配对'
 $btnPair.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPair.FlatAppearance.BorderSize = 0
 $btnPair.BackColor = $cGreen
 $btnPair.ForeColor = [System.Drawing.Color]::White
 $btnPair.Font = $fontBold
-$btnPair.Location = New-Object System.Drawing.Point(298, 62)
+$btnPair.Location = New-Object System.Drawing.Point(302, 98)
 $btnPair.Size = New-Object System.Drawing.Size(92, 28)
 $btnPair.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnPair.Add_Click({
   $raw = $txtPeer.Text.Trim()
   if (-not $raw -or -not $raw.Contains('|')) {
-    Show-Feedback '请粘贴另一台电脑的完整连接串（格式：名称@IP:端口|密钥）' $true
+    Show-Feedback '手动配对格式：名称@IP:端口|密钥' $true
     return
   }
   $parts = $raw.Split('|', 2)
@@ -316,34 +460,129 @@ $btnPair.Add_Click({
   if ($res -and $res.ok) {
     $txtPeer.Text = ''
     Refresh-PanelData
-    Show-Feedback "✓ 已与 $pHost 建立剪贴板双向无缝同步！"
+    Show-Feedback "✓ 已与 $pHost 建立双向无缝同步！"
   } else {
-    Show-Feedback '配对失败：请确认对方电脑已运行远程节点且 Tailscale 连通' $true
+    Show-Feedback '配对失败：请确认对方节点已运行且 Tailscale 连通' $true
   }
 })
 $cardClip.Controls.Add($btnPair)
 
-$lblPeerStatus = New-Object System.Windows.Forms.Label
-$lblPeerStatus.Text = '当前未配对其他电脑（在上方粘贴另一台电脑的连接串即可配对）'
-$lblPeerStatus.Font = $fontSmall
-$lblPeerStatus.ForeColor = $cMuted
-$lblPeerStatus.Location = New-Object System.Drawing.Point(14, 98)
-$lblPeerStatus.Size = New-Object System.Drawing.Size(376, 34)
-$cardClip.Controls.Add($lblPeerStatus)
+$btnPullMaster = New-Object System.Windows.Forms.Button
+$btnPullMaster.Text = '立即从主电脑拉取最新节点版本'
+$btnPullMaster.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnPullMaster.FlatAppearance.BorderColor = $cBorder
+$btnPullMaster.BackColor = $cBlueSoft
+$btnPullMaster.ForeColor = $cBlue
+$btnPullMaster.Font = $fontBold
+$btnPullMaster.Location = New-Object System.Drawing.Point(14, 140)
+$btnPullMaster.Size = New-Object System.Drawing.Size(380, 32)
+$btnPullMaster.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnPullMaster.Visible = $false
+$btnPullMaster.Add_Click({
+  Show-Feedback '正在检查主电脑版本并同步更新...'
+  $r = Invoke-PanelApi -Path '/panel-api/pull-update' -Method 'POST' -Body @{} -TimeoutSec 25
+  if ($r -and $r.updated) {
+    Show-Feedback "✓ $($r.message)"
+  } elseif ($r -and $r.checked) {
+    Show-Feedback "✓ 当前已是最新版 ($($r.version))，无需更新"
+  } else {
+    Show-Feedback ($r.reason -or '连接主电脑检查更新失败') $true
+  }
+})
+$cardClip.Controls.Add($btnPullMaster)
 
-# --- Card 3: Node Parameters & Permissions ---
+$lblMasterHint = New-Object System.Windows.Forms.Label
+$lblMasterHint.Text = '提示：已配对电脑也支持自动跟随主电脑更新（启动时及每 15 分钟自动静默同步）。'
+$lblMasterHint.Font = $fontSmall
+$lblMasterHint.ForeColor = $cMuted
+$lblMasterHint.Location = New-Object System.Drawing.Point(14, 142)
+$lblMasterHint.Size = New-Object System.Drawing.Size(380, 32)
+$cardClip.Controls.Add($lblMasterHint)
+
+# =========================================================================
+# TAB 2 PANEL: Local Connection String, Node Params, WebDAV Y: Drive
+# =========================================================================
+$panelConfig = New-Object System.Windows.Forms.Panel
+$panelConfig.Location = New-Object System.Drawing.Point(14, 130)
+$panelConfig.Size = New-Object System.Drawing.Size(408, 434)
+$panelConfig.BackColor = $cBg
+$panelConfig.Visible = $false
+$form.Controls.Add($panelConfig)
+
+# Card 2A: One-Click Connection String
+$cardConn = New-Object System.Windows.Forms.Panel
+$cardConn.Location = New-Object System.Drawing.Point(0, 0)
+$cardConn.Size = New-Object System.Drawing.Size(408, 118)
+$cardConn.BackColor = $cCard
+$panelConfig.Controls.Add($cardConn)
+
+$lblConnTitle = New-Object System.Windows.Forms.Label
+$lblConnTitle.Text = '本机一键连接串（粘贴到主前端或其他电脑）'
+$lblConnTitle.Font = $fontBold
+$lblConnTitle.ForeColor = $cInk
+$lblConnTitle.Location = New-Object System.Drawing.Point(14, 10)
+$lblConnTitle.Size = New-Object System.Drawing.Size(380, 20)
+$cardConn.Controls.Add($lblConnTitle)
+
+$txtConn = New-Object System.Windows.Forms.TextBox
+$txtConn.ReadOnly = $true
+$txtConn.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+$txtConn.BackColor = $cDark
+$txtConn.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+$txtConn.Font = $fontMono
+$txtConn.Location = New-Object System.Drawing.Point(14, 35)
+$txtConn.Size = New-Object System.Drawing.Size(380, 24)
+$cardConn.Controls.Add($txtConn)
+
+$btnCopyConn = New-Object System.Windows.Forms.Button
+$btnCopyConn.Text = '复制连接串'
+$btnCopyConn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCopyConn.FlatAppearance.BorderSize = 0
+$btnCopyConn.BackColor = $cBlue
+$btnCopyConn.ForeColor = [System.Drawing.Color]::White
+$btnCopyConn.Font = $fontBold
+$btnCopyConn.Location = New-Object System.Drawing.Point(14, 70)
+$btnCopyConn.Size = New-Object System.Drawing.Size(270, 34)
+$btnCopyConn.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnCopyConn.Add_Click({
+  if ($txtConn.Text) {
+    [System.Windows.Forms.Clipboard]::SetText($txtConn.Text)
+    Show-Feedback '✓ 已复制本机连接串'
+  }
+})
+$cardConn.Controls.Add($btnCopyConn)
+
+$btnRegen = New-Object System.Windows.Forms.Button
+$btnRegen.Text = '重置密钥'
+$btnRegen.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnRegen.FlatAppearance.BorderColor = $cBorder
+$btnRegen.BackColor = $cCard
+$btnRegen.ForeColor = $cSub
+$btnRegen.Location = New-Object System.Drawing.Point(292, 70)
+$btnRegen.Size = New-Object System.Drawing.Size(102, 34)
+$btnRegen.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnRegen.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/regenerate-token' -Method 'POST'
+  if ($r -and $r.ok) {
+    Refresh-PanelData
+    Show-Feedback '✓ 已生成新的访问密钥 Token'
+  }
+})
+$cardConn.Controls.Add($btnRegen)
+
+# Card 2B: Node Parameters, WebDAV Y-Drive & Auto-Start
 $cardCfg = New-Object System.Windows.Forms.Panel
-$cardCfg.Location = New-Object System.Drawing.Point(14, 358)
-$cardCfg.Size = New-Object System.Drawing.Size(404, 270)
+$cardCfg.Location = New-Object System.Drawing.Point(0, 128)
+$cardCfg.Size = New-Object System.Drawing.Size(408, 296)
 $cardCfg.BackColor = $cCard
-$form.Controls.Add($cardCfg)
+$panelConfig.Controls.Add($cardCfg)
 
 $lblCfgTitle = New-Object System.Windows.Forms.Label
-$lblCfgTitle.Text = '节点参数与权限控制'
+$lblCfgTitle.Text = '节点参数、WebDAV 盘符与权限控制'
 $lblCfgTitle.Font = $fontBold
 $lblCfgTitle.ForeColor = $cInk
 $lblCfgTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblCfgTitle.Size = New-Object System.Drawing.Size(200, 20)
+$lblCfgTitle.Size = New-Object System.Drawing.Size(280, 20)
 $cardCfg.Controls.Add($lblCfgTitle)
 
 $lblName = New-Object System.Windows.Forms.Label
@@ -356,20 +595,20 @@ $cardCfg.Controls.Add($lblName)
 
 $txtName = New-Object System.Windows.Forms.TextBox
 $txtName.Location = New-Object System.Drawing.Point(14, 52)
-$txtName.Size = New-Object System.Drawing.Size(185, 24)
+$txtName.Size = New-Object System.Drawing.Size(188, 24)
 $cardCfg.Controls.Add($txtName)
 
 $lblPort = New-Object System.Windows.Forms.Label
 $lblPort.Text = '端口'
 $lblPort.Font = $fontSmall
 $lblPort.ForeColor = $cMuted
-$lblPort.Location = New-Object System.Drawing.Point(210, 34)
+$lblPort.Location = New-Object System.Drawing.Point(212, 34)
 $lblPort.Size = New-Object System.Drawing.Size(75, 16)
 $cardCfg.Controls.Add($lblPort)
 
 $txtPort = New-Object System.Windows.Forms.TextBox
 $txtPort.Font = $fontMono
-$txtPort.Location = New-Object System.Drawing.Point(210, 52)
+$txtPort.Location = New-Object System.Drawing.Point(212, 52)
 $txtPort.Size = New-Object System.Drawing.Size(75, 24)
 $cardCfg.Controls.Add($txtPort)
 
@@ -377,50 +616,58 @@ $lblBind = New-Object System.Windows.Forms.Label
 $lblBind.Text = '监听网卡'
 $lblBind.Font = $fontSmall
 $lblBind.ForeColor = $cMuted
-$lblBind.Location = New-Object System.Drawing.Point(295, 34)
-$lblBind.Size = New-Object System.Drawing.Size(95, 16)
+$lblBind.Location = New-Object System.Drawing.Point(297, 34)
+$lblBind.Size = New-Object System.Drawing.Size(97, 16)
 $cardCfg.Controls.Add($lblBind)
 
 $txtBind = New-Object System.Windows.Forms.TextBox
 $txtBind.Font = $fontMono
-$txtBind.Location = New-Object System.Drawing.Point(295, 52)
-$txtBind.Size = New-Object System.Drawing.Size(95, 24)
+$txtBind.Location = New-Object System.Drawing.Point(297, 52)
+$txtBind.Size = New-Object System.Drawing.Size(97, 24)
 $cardCfg.Controls.Add($txtBind)
 
 $chkWrite = New-Object System.Windows.Forms.CheckBox
 $chkWrite.Text = '允许远程在线编辑与保存文件'
 $chkWrite.ForeColor = $cSub
 $chkWrite.Location = New-Object System.Drawing.Point(14, 86)
-$chkWrite.Size = New-Object System.Drawing.Size(376, 22)
+$chkWrite.Size = New-Object System.Drawing.Size(380, 22)
 $cardCfg.Controls.Add($chkWrite)
 
 $chkTerm = New-Object System.Windows.Forms.CheckBox
 $chkTerm.Text = '允许远程终端访问（像 Remote-SSH 一样执行命令）'
 $chkTerm.ForeColor = $cSub
 $chkTerm.Location = New-Object System.Drawing.Point(14, 110)
-$chkTerm.Size = New-Object System.Drawing.Size(376, 22)
+$chkTerm.Size = New-Object System.Drawing.Size(380, 22)
 $cardCfg.Controls.Add($chkTerm)
 
 $chkDrives = New-Object System.Windows.Forms.CheckBox
 $chkDrives.Text = '允许浏览全部本地盘符与桌面'
 $chkDrives.ForeColor = $cSub
 $chkDrives.Location = New-Object System.Drawing.Point(14, 134)
-$chkDrives.Size = New-Object System.Drawing.Size(376, 22)
+$chkDrives.Size = New-Object System.Drawing.Size(380, 22)
 $cardCfg.Controls.Add($chkDrives)
 
 $chkDav = New-Object System.Windows.Forms.CheckBox
 $chkDav.Text = '开启 WebDAV 盘符服务（免 SMB 挂为资源管理器 Y 盘）'
 $chkDav.ForeColor = $cSub
 $chkDav.Location = New-Object System.Drawing.Point(14, 158)
-$chkDav.Size = New-Object System.Drawing.Size(376, 22)
+$chkDav.Size = New-Object System.Drawing.Size(380, 22)
 $cardCfg.Controls.Add($chkDav)
 
 $chkAuto = New-Object System.Windows.Forms.CheckBox
 $chkAuto.Text = 'Windows 开机后台静默自启（托盘常驻）'
 $chkAuto.ForeColor = $cSub
 $chkAuto.Location = New-Object System.Drawing.Point(14, 182)
-$chkAuto.Size = New-Object System.Drawing.Size(376, 22)
+$chkAuto.Size = New-Object System.Drawing.Size(380, 22)
 $cardCfg.Controls.Add($chkAuto)
+
+$lblDirPath = New-Object System.Windows.Forms.Label
+$lblDirPath.Text = "节点目录：$agentDir"
+$lblDirPath.Font = $fontSmall
+$lblDirPath.ForeColor = $cMuted
+$lblDirPath.Location = New-Object System.Drawing.Point(14, 210)
+$lblDirPath.Size = New-Object System.Drawing.Size(380, 20)
+$cardCfg.Controls.Add($lblDirPath)
 
 $btnSave = New-Object System.Windows.Forms.Button
 $btnSave.Text = '保存配置并生效'
@@ -429,8 +676,8 @@ $btnSave.FlatAppearance.BorderSize = 0
 $btnSave.BackColor = $cBlue
 $btnSave.ForeColor = [System.Drawing.Color]::White
 $btnSave.Font = $fontBold
-$btnSave.Location = New-Object System.Drawing.Point(14, 214)
-$btnSave.Size = New-Object System.Drawing.Size(182, 34)
+$btnSave.Location = New-Object System.Drawing.Point(14, 240)
+$btnSave.Size = New-Object System.Drawing.Size(184, 34)
 $btnSave.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnSave.Add_Click({
   $r1 = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{
@@ -463,13 +710,13 @@ $btnExportBat.FlatAppearance.BorderSize = 0
 $btnExportBat.BackColor = $cDark
 $btnExportBat.ForeColor = [System.Drawing.Color]::White
 $btnExportBat.Font = $fontBold
-$btnExportBat.Location = New-Object System.Drawing.Point(204, 214)
-$btnExportBat.Size = New-Object System.Drawing.Size(186, 34)
+$btnExportBat.Location = New-Object System.Drawing.Point(206, 240)
+$btnExportBat.Size = New-Object System.Drawing.Size(188, 34)
 $btnExportBat.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnExportBat.Add_Click({
   $res = Invoke-PanelApi -Path '/panel-api/export-mount-bat' -Method 'POST' -Body @{ drive = 'Y' }
   if ($res -and $res.ok -and $res.filePath) {
-    Show-Feedback "✓ 已生成到桌面，传给另一台电脑双击即可挂载为 Y: 盘！"
+    Show-Feedback '✓ 已生成到桌面，传给另一台电脑双击即可挂载为 Y: 盘！'
     Start-Process explorer.exe -ArgumentList "/select,`"$($res.filePath)`""
   } else {
     Show-Feedback '生成挂载脚本失败，请确认节点正在运行' $true
@@ -477,14 +724,36 @@ $btnExportBat.Add_Click({
 })
 $cardCfg.Controls.Add($btnExportBat)
 
-# --- Bottom Action Footer ---
+# Tab Switcher Logic
+function Select-Tab([string]$name) {
+  if ($name -eq 'deploy') {
+    $panelDeploy.Visible = $true
+    $panelConfig.Visible = $false
+    $btnTabDeploy.BackColor = $cCard
+    $btnTabDeploy.ForeColor = $cBlue
+    $btnTabConfig.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+    $btnTabConfig.ForeColor = $cSub
+  } else {
+    $panelDeploy.Visible = $false
+    $panelConfig.Visible = $true
+    $btnTabConfig.BackColor = $cCard
+    $btnTabConfig.ForeColor = $cBlue
+    $btnTabDeploy.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+    $btnTabDeploy.ForeColor = $cSub
+  }
+}
+$btnTabDeploy.Add_Click({ Select-Tab 'deploy' })
+$btnTabConfig.Add_Click({ Select-Tab 'config' })
+Select-Tab 'deploy'
+
+# --- Persistent Bottom Action Footer ---
 $btnWebLog = New-Object System.Windows.Forms.Button
 $btnWebLog.Text = '完整日志'
 $btnWebLog.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnWebLog.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
+$btnWebLog.FlatAppearance.BorderColor = $cBorder
 $btnWebLog.BackColor = $cCard
 $btnWebLog.ForeColor = $cSub
-$btnWebLog.Location = New-Object System.Drawing.Point(14, 640)
+$btnWebLog.Location = New-Object System.Drawing.Point(14, 574)
 $btnWebLog.Size = New-Object System.Drawing.Size(124, 34)
 $btnWebLog.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnWebLog.Add_Click({
@@ -496,10 +765,10 @@ $form.Controls.Add($btnWebLog)
 $btnRestart = New-Object System.Windows.Forms.Button
 $btnRestart.Text = '重启节点'
 $btnRestart.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnRestart.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
+$btnRestart.FlatAppearance.BorderColor = $cBorder
 $btnRestart.BackColor = $cCard
 $btnRestart.ForeColor = $cSub
-$btnRestart.Location = New-Object System.Drawing.Point(150, 640)
+$btnRestart.Location = New-Object System.Drawing.Point(150, 574)
 $btnRestart.Size = New-Object System.Drawing.Size(124, 34)
 $btnRestart.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnRestart.Add_Click({
@@ -520,12 +789,10 @@ $btnQuit.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(253, 164,
 $btnQuit.BackColor = [System.Drawing.Color]::FromArgb(255, 241, 242)
 $btnQuit.ForeColor = $cRose
 $btnQuit.Font = $fontBold
-$btnQuit.Location = New-Object System.Drawing.Point(286, 640)
-$btnQuit.Size = New-Object System.Drawing.Size(132, 34)
+$btnQuit.Location = New-Object System.Drawing.Point(286, 574)
+$btnQuit.Size = New-Object System.Drawing.Size(136, 34)
 $btnQuit.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnQuit.Add_Click({
-  Exit-TrayApp
-})
+$btnQuit.Add_Click({ Exit-TrayApp })
 $form.Controls.Add($btnQuit)
 
 function Position-NearTray {
@@ -541,7 +808,8 @@ function Refresh-PanelData {
     return
   }
   $c = $st.config
-  $statusLbl.Text = "● 运行中 · 端口 $($c.port) · PID #$($st.pid)"
+  $verTag = if ($st.bundleVersion) { " · v$($st.bundleVersion)" } else { '' }
+  $statusLbl.Text = "● 运行中 · 端口 $($c.port)$verTag · PID #$($st.pid)"
   $statusLbl.ForeColor = $cGreen
   $notifyIcon.Text = "DeskCraft 协同节点 ($($c.nodeName):$($c.port))"
 
@@ -565,12 +833,24 @@ function Refresh-PanelData {
 
   if ($c.peers -and $c.peers.Count -gt 0) {
     $peerNames = ($c.peers | ForEach-Object { "$($_.name) ($($_.host))" }) -join '、'
-    $lastHint = if ($st.lastClipboard) { " · 最近同步: $($st.lastClipboard.preview)" } else { '' }
+    $lastHint = if ($st.lastClipboard) { " · 剪贴板: $($st.lastClipboard.preview)" } else { '' }
     $lblPeerStatus.ForeColor = $cGreen
     $lblPeerStatus.Text = "✓ 已配对 ($($c.peers.Count))：$peerNames$lastHint"
+    if (-not $txtTarget.Text.Trim()) {
+      $txtTarget.Text = [string]$c.peers[0].host
+    }
   } else {
     $lblPeerStatus.ForeColor = $cMuted
-    $lblPeerStatus.Text = '未配对：在上方粘贴另一台电脑的连接串点「双向配对」即可无缝复制粘贴'
+    $lblPeerStatus.Text = '尚未配对电脑：在上方输入目标 Tailscale 地址点一键部署即可自动配对'
+  }
+
+  if ($c.updateSource -and $c.updateSource.host) {
+    $btnPullMaster.Text = "立即从主电脑 $($c.updateSource.name) ($($c.updateSource.host)) 同步最新版"
+    $btnPullMaster.Visible = $true
+    $lblMasterHint.Visible = $false
+  } else {
+    $btnPullMaster.Visible = $false
+    $lblMasterHint.Visible = $true
   }
 }
 
@@ -603,20 +883,30 @@ $form.Add_Deactivate({
 # System Tray Icon & Right-Click Quick Menu
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = New-TrayIcon
-$notifyIcon.Text = "DeskCraft 协同节点"
+$notifyIcon.Text = 'DeskCraft 协同节点'
 $notifyIcon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$mToggle = $menu.Items.Add('显示 / 隐藏托盘设置面板')
+$mToggle = $menu.Items.Add('显示 / 隐藏托盘面板')
 $mToggle.Font = New-Object System.Drawing.Font($mToggle.Font, [System.Drawing.FontStyle]::Bold)
 $mToggle.Add_Click({ Toggle-TrayPanel })
+
+$mPushAll = $menu.Items.Add('一键推送更新到全部已配对电脑')
+$mPushAll.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/push-all-updates' -Method 'POST' -Body @{} -TimeoutSec 35
+  if ($r -and $r.ok) {
+    $notifyIcon.ShowBalloonTip(2500, '推送更新完成', [string]$r.message, [System.Windows.Forms.ToolTipIcon]::Info)
+  } else {
+    $notifyIcon.ShowBalloonTip(2500, '推送更新提示', '暂无在线已配对电脑，请打开托盘面板先部署目标电脑', [System.Windows.Forms.ToolTipIcon]::Warning)
+  }
+})
 
 $mCopy = $menu.Items.Add('复制本机一键连接串')
 $mCopy.Add_Click({
   Refresh-PanelData
   if ($txtConn.Text) {
     [System.Windows.Forms.Clipboard]::SetText($txtConn.Text)
-    $notifyIcon.ShowBalloonTip(2000, '已复制连接串', '直接粘贴到另一台电脑即可配对文件/剪贴板/终端', [System.Windows.Forms.ToolTipIcon]::Info)
+    $notifyIcon.ShowBalloonTip(2000, '已复制连接串', '直接粘贴到另一台电脑即可配对', [System.Windows.Forms.ToolTipIcon]::Info)
   }
 })
 
@@ -646,7 +936,7 @@ $notifyIcon.Add_MouseClick({
 Refresh-PanelData
 
 # Show native tray popover directly on manual start (NEVER opens a browser tab!)
-if ($args -notcontains '--silent') {
+if (-not $isSilent) {
   Position-NearTray
   $form.Show()
   $form.Activate()

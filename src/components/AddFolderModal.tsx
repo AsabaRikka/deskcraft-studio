@@ -62,6 +62,14 @@ export function AddFolderModal({
   const [rPort, setRPort] = useState('3848');
   const [rToken, setRToken] = useState('');
   const [connecting, setConnecting] = useState(false);
+  const [deployTarget, setDeployTarget] = useState('');
+  const [deploying, setDeploying] = useState(false);
+  const [deployResult, setDeployResult] = useState<{
+    mode: string;
+    message: string;
+    oneLineCmd?: string;
+    batPath?: string;
+  } | null>(null);
 
   const [browsePath, setBrowsePath] = useState('');
   const [browseParent, setBrowseParent] = useState('');
@@ -148,6 +156,31 @@ export function AddFolderModal({
       setRPort(hostPort.slice(colonIdx + 1).trim() || '3848');
     } else {
       setRHost(hostPort);
+    }
+  }
+
+  async function handleOneClickDeploy(targetAddr?: string) {
+    const target = (targetAddr ?? deployTarget).trim();
+    if (!target) {
+      onNotify('请先输入目标电脑的 Tailscale 地址', '例如 harness 或 100.x.y.z', 'error');
+      return;
+    }
+    setDeploying(true);
+    setDeployResult(null);
+    try {
+      const res = await api.deployRemoteTarget({ target });
+      setDeployResult(res);
+      if (res.mode === 'bootstrap-needed' && res.oneLineCmd) {
+        navigator.clipboard?.writeText(res.oneLineCmd).catch(() => {});
+        onNotify('首次部署命令已复制', '在对方电脑运行一次即自动装入 Documents 并回连，后续更新一键直推', 'info');
+      } else {
+        onRemotesChanged();
+        onNotify('远程节点已自动部署并建立连接', res.message, 'success');
+      }
+    } catch (err) {
+      onNotify('远程一键部署失败', (err as Error).message, 'error');
+    } finally {
+      setDeploying(false);
     }
   }
 
@@ -590,9 +623,56 @@ export function AddFolderModal({
               </div>
 
               {showNewRemoteForm ? (
-                <form onSubmit={handleSaveRemoteHost} className="space-y-3.5">
-                  <div className="p-3 rounded-xl bg-sky-500/[0.07] border border-sky-500/20 text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                    将项目里的 <code className="font-mono font-semibold text-[var(--ink-primary)]">remote-agent</code> 文件夹复制到目标电脑（如 <strong className="text-[var(--ink-primary)]">harness</strong>）双击「启动远程节点（托盘后台）.bat」，点击托盘打开面板复制连接串粘贴即可。
+                <div className="space-y-4">
+                  {/* One-Click Tailscale Deploy / Push Update Box */}
+                  <div className="p-3.5 rounded-xl bg-blue-500/[0.06] border border-blue-500/25 space-y-2.5">
+                    <div className="text-[12.5px] font-bold text-[var(--ink-primary)]">
+                      填入目标电脑 Tailscale 地址 · 一键安装到 Documents 并配对（后续更新秒推）
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={deployTarget}
+                        onChange={(e) => setDeployTarget(e.target.value)}
+                        placeholder="例如 harness 或 100.x.y.z（SSH 可写 用户名@地址）"
+                        className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] font-mono text-[var(--ink-primary)] outline-none focus:border-blue-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={deploying || !deployTarget.trim()}
+                        onClick={() => handleOneClickDeploy()}
+                        className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[12px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        {deploying ? '部署中...' : '一键部署 / 更新'}
+                      </button>
+                    </div>
+                    {deployResult && (
+                      <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1.5 text-[11.5px]">
+                        <div className="text-[var(--ink-primary)] font-medium">{deployResult.message}</div>
+                        {deployResult.oneLineCmd && (
+                          <div className="flex items-center gap-2">
+                            <code className="flex-1 px-2 py-1 rounded bg-slate-900 text-slate-100 font-mono text-[10.5px] truncate">
+                              {deployResult.oneLineCmd}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(deployResult.oneLineCmd || '').catch(() => {});
+                                onNotify('已复制一行安装命令', '粘贴到目标电脑 PowerShell 运行即可', 'success');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                            >
+                              复制命令
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <form onSubmit={handleSaveRemoteHost} className="space-y-3.5">
+                  <div className="text-[11.5px] font-semibold text-[var(--ink-muted)]">
+                    或者手动粘贴已运行节点的连接串：
                   </div>
 
                   <div className="space-y-1">
@@ -671,6 +751,7 @@ export function AddFolderModal({
                     </button>
                   </div>
                 </form>
+                </div>
               ) : activeRemote ? (
                 /* Interactive Remote Directory Picker */
                 <div className="space-y-3">
@@ -719,6 +800,15 @@ export function AddFolderModal({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={deploying}
+                        onClick={() => handleOneClickDeploy(`${activeRemote.host}:${activeRemote.port}`)}
+                        title={`将本机最新的托盘节点代码推送更新到 ${activeRemote.name}`}
+                        className="px-2.5 py-1 rounded-lg border border-blue-500/35 bg-blue-500/[0.08] hover:bg-blue-600 hover:text-white text-blue-700 dark:text-blue-300 text-[11px] font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        {deploying ? '推送中...' : '推送最新节点'}
+                      </button>
                       <a
                         href={`/api/remotes/${encodeURIComponent(activeRemote.id)}/mount-script?drive=Y`}
                         title={`下载一键脚本，双击即可把 ${activeRemote.name} 映射为本机资源管理器 Y: 盘`}

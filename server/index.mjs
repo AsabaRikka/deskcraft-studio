@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadState, saveState, makeId } from './store.mjs';
@@ -193,6 +194,69 @@ app.delete('/api/remotes/:id', async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Auto-pair upsert called by local remote-agent when a target PC deploys/connects back!
+app.post('/api/remotes/auto-pair', async (req, res) => {
+  try {
+    const ip = String(req.socket?.remoteAddress || '');
+    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+      return res.status(403).json({ error: '仅允许本机协同节点自动注册' });
+    }
+    const { name, host, port = 3848, token } = req.body || {};
+    if (!host || !token) return res.status(400).json({ error: 'host 与 token 不能为空' });
+    const state = await loadState();
+    const cleanHost = String(host).trim();
+    const cleanPort = Number(port || 3848);
+    const cleanName = String(name || cleanHost).trim();
+    const existing = (state.remoteHosts || []).find(
+      (r) => r.host.toLowerCase() === cleanHost.toLowerCase() && Number(r.port) === cleanPort
+    );
+    if (existing) {
+      existing.name = cleanName;
+      existing.token = String(token).trim();
+      await saveState(state);
+      return res.json({ ok: true, remote: { id: existing.id, name: existing.name, host: existing.host, port: existing.port } });
+    }
+    const remote = {
+      id: makeId('rm'),
+      name: cleanName,
+      host: cleanHost,
+      port: cleanPort,
+      token: String(token).trim(),
+      addedAt: Date.now(),
+    };
+    state.remoteHosts = state.remoteHosts || [];
+    state.remoteHosts.push(remote);
+    await saveState(state);
+    res.json({ ok: true, remote: { id: remote.id, name: remote.name, host: remote.host, port: remote.port } });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Proxy one-click Tailscale deploy/update from DeskCraft Web UI -> local remote-agent
+app.post('/api/remotes/deploy-target', async (req, res) => {
+  try {
+    let agentPort = 3848;
+    try {
+      const cfgPath = path.join(__dirname, '..', 'remote-agent', 'agent-config.json');
+      if (existsSync(cfgPath)) {
+        const parsed = JSON.parse(await fs.readFile(cfgPath, 'utf8'));
+        if (parsed.port) agentPort = Number(parsed.port);
+      }
+    } catch {}
+    const r = await fetch(`http://127.0.0.1:${agentPort}/panel-api/deploy-target`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req.body || {}),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) return res.status(r.status).json({ error: data.error || '本机托盘节点调用失败' });
+    res.json(data);
+  } catch (err) {
+    res.status(503).json({ error: `请先启动本机托盘节点（remote-agent）：${err.message}` });
   }
 });
 

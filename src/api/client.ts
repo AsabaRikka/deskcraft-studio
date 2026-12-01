@@ -88,6 +88,21 @@ export const api = {
     );
   },
 
+  deployRemoteTarget(payload: { target: string; mountDrive?: string }) {
+    return request<{
+      ok: boolean;
+      mode: 'push-update' | 'ssh-install' | 'bootstrap-needed';
+      message: string;
+      oneLineCmd?: string;
+      batPath?: string;
+      version?: string;
+      installDir?: string;
+    }>('/api/remotes/deploy-target', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   addWorkspace(payload: {
     folderPath: string;
     name?: string;

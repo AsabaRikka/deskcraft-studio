@@ -16,6 +16,16 @@ import { renderPanelHtml } from './panel-html.mjs';
 import { createClipboardBridge } from './clipboard-sync.mjs';
 import { execRemoteCommand, killRemoteCommand } from './terminal-engine.mjs';
 import { createWebDavHandler, buildMountBatScript } from './webdav.mjs';
+import {
+  isAllowedSyncFile,
+  buildBundleManifest,
+  renderBootstrapPs1,
+  applySelfUpdate,
+  scheduleSilentHotRestart,
+  syncRemoteToMainDeskCraft,
+  checkAndPullFromMaster,
+  deployOrUpdateTarget,
+} from './deploy-sync.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +92,8 @@ async function loadConfig() {
       webdavEnabled: parsed.webdavEnabled !== false,
       allowedRoots: Array.isArray(parsed.allowedRoots) ? parsed.allowedRoots : [],
       clipboardSync: parsed.clipboardSync !== false,
+      autoSyncFromMaster: parsed.autoSyncFromMaster !== false,
+      updateSource: parsed.updateSource && parsed.updateSource.host ? parsed.updateSource : null,
       peers: Array.isArray(parsed.peers) ? parsed.peers : [],
     };
   } catch {
@@ -96,6 +108,8 @@ async function loadConfig() {
       webdavEnabled: true,
       allowedRoots: [],
       clipboardSync: true,
+      autoSyncFromMaster: true,
+      updateSource: null,
       peers: [],
     };
     await saveConfig(initial);
@@ -614,6 +628,84 @@ async function handleRequest(req, res) {
     return handleWebDav(req, res, urlObj);
   }
 
+  // Live Bootstrap & Auto-Update Distribution Endpoints (/bootstrap/*, Token Authenticated)
+  if (pathname.startsWith('/bootstrap/')) {
+    const tQuery = urlObj.searchParams.get('t') || urlObj.searchParams.get('token') || '';
+    const okAuth = checkRemoteAuth(req, urlObj) || (tQuery && tQuery === config.token);
+    if (!okAuth) {
+      addLog(req.method, pathname, 401, req.socket?.remoteAddress);
+      return sendJson(res, 401, { error: '部署密钥无效' });
+    }
+    try {
+      if (pathname === '/bootstrap/manifest.json' && req.method === 'GET') {
+        const manifest = await buildBundleManifest(__dirname);
+        const netInfo = getNetworkAddresses();
+        return sendJson(res, 200, {
+          ...manifest,
+          nodeName: config.nodeName,
+          masterHost: netInfo.tailscale[0]?.ip || netInfo.lan[0]?.ip || netInfo.hostname,
+          masterPort: config.port,
+        });
+      }
+      if (pathname === '/bootstrap/file' && req.method === 'GET') {
+        const fileName = String(urlObj.searchParams.get('name') || '').trim();
+        if (!isAllowedSyncFile(fileName)) {
+          return sendJson(res, 403, { error: '不允许拉取该文件' });
+        }
+        const full = path.join(__dirname, fileName);
+        if (!existsSync(full)) return sendJson(res, 404, { error: '文件不存在' });
+        const buf = await fs.readFile(full);
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': buf.length });
+        return res.end(buf);
+      }
+      if (pathname === '/bootstrap/install.ps1' && req.method === 'GET') {
+        const netInfo = getNetworkAddresses();
+        const masterParam = String(urlObj.searchParams.get('master') || '').trim();
+        let masterHost = netInfo.tailscale[0]?.ip || netInfo.lan[0]?.ip || netInfo.hostname;
+        let masterPort = config.port;
+        if (masterParam) {
+          const idx = masterParam.lastIndexOf(':');
+          if (idx !== -1) {
+            masterHost = masterParam.slice(0, idx);
+            masterPort = Number(masterParam.slice(idx + 1)) || config.port;
+          } else {
+            masterHost = masterParam;
+          }
+        }
+        const ps1 = renderBootstrapPs1({
+          masterHost,
+          masterPort,
+          masterToken: config.token,
+          masterName: urlObj.searchParams.get('masterName') || config.nodeName,
+          targetPort: Number(urlObj.searchParams.get('targetPort') || 3848),
+          targetToken: urlObj.searchParams.get('targetToken') || '',
+          mountDrive: urlObj.searchParams.get('mountDrive') || '',
+        });
+        addLog('BOOTSTRAP', 'install.ps1', 200, req.socket?.remoteAddress);
+        // Prepend UTF-8 BOM so Windows PowerShell 5.1 decodes Chinese paths/text cleanly!
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('\uFEFF' + ps1);
+      }
+      if (pathname === '/bootstrap/mount-master.bat' && req.method === 'GET') {
+        const drive = String(urlObj.searchParams.get('drive') || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
+        const netInfo = getNetworkAddresses();
+        const bestHost = netInfo.tailscale[0]?.ip || netInfo.lan[0]?.ip || netInfo.hostname;
+        const bat = buildMountBatScript({
+          nodeName: config.nodeName,
+          host: bestHost,
+          port: config.port,
+          token: config.token,
+          driveLetter: drive,
+        });
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(bat);
+      }
+      return sendJson(res, 404, { error: 'Not Found' });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
+    }
+  }
+
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -641,6 +733,7 @@ async function handleRequest(req, res) {
         const net = getNetworkAddresses();
         const sys = await getSystemPathsAndDrives();
         const autoStart = await getAutoStartStatus();
+        const manifest = await buildBundleManifest(__dirname);
         return sendJson(res, 200, {
           config,
           network: net,
@@ -649,8 +742,88 @@ async function handleRequest(req, res) {
           pid: process.pid,
           uptimeSeconds: Math.floor(process.uptime()),
           agentDir: __dirname,
+          bundleVersion: manifest.version,
+          bundleFileCount: manifest.fileCount,
           lastClipboard: clipboardBridge.getLastSnapshot(),
           logs: recentLogs,
+        });
+      }
+      if (pathname === '/panel-api/deploy-target' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = await deployOrUpdateTarget({
+          agentDir: __dirname,
+          rawTarget: body.target || body.host || '',
+          sshUserOverride: body.sshUser || '',
+          targetPortOverride: Number(body.port || 3848),
+          targetTokenOverride: body.token || '',
+          mountAsDrive: body.mountDrive || '',
+          getConfig: () => config,
+          saveConfig: async (next) => { config = await saveConfig(next); return config; },
+          getNetworkAddresses,
+          getSystemPathsAndDrives,
+          onLog: addLog,
+        });
+        return sendJson(res, 200, result);
+      }
+      if (pathname === '/panel-api/push-all-updates' && req.method === 'POST') {
+        const peers = Array.isArray(config.peers) ? [...config.peers] : [];
+        if (peers.length === 0) {
+          return sendJson(res, 400, { error: '当前暂无已配对的远程电脑，请先填入目标 Tailscale 地址部署一次' });
+        }
+        const results = [];
+        for (const p of peers) {
+          try {
+            const r = await deployOrUpdateTarget({
+              agentDir: __dirname,
+              rawTarget: `${p.host}:${p.port || 3848}`,
+              targetTokenOverride: p.token || '',
+              getConfig: () => config,
+              saveConfig: async (next) => { config = await saveConfig(next); return config; },
+              getNetworkAddresses,
+              getSystemPathsAndDrives,
+              onLog: addLog,
+            });
+            results.push({ name: p.name || p.host, host: p.host, ok: r.ok && r.mode !== 'bootstrap-needed', mode: r.mode, message: r.message });
+          } catch (err) {
+            results.push({ name: p.name || p.host, host: p.host, ok: false, message: err.message });
+          }
+        }
+        const okCount = results.filter((x) => x.ok).length;
+        return sendJson(res, 200, {
+          ok: okCount > 0,
+          okCount,
+          total: results.length,
+          results,
+          message: `已推送更新：${okCount}/${results.length} 台在线电脑更新完成并重启`,
+        });
+      }
+      if (pathname === '/panel-api/pull-update' && req.method === 'POST') {
+        const result = await checkAndPullFromMaster({
+          agentDir: __dirname,
+          getConfig: () => config,
+          saveConfig: async (next) => { config = await saveConfig(next); return config; },
+          onLog: addLog,
+          autoRestart: true,
+        });
+        return sendJson(res, 200, result);
+      }
+      if (pathname === '/panel-api/bootstrap-command' && req.method === 'GET') {
+        const net = getNetworkAddresses();
+        const masterHost = net.tailscale[0]?.ip || net.lan[0]?.ip || net.hostname;
+        const manifest = await buildBundleManifest(__dirname);
+        const mountDrive = String(urlObj.searchParams.get('mountDrive') || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1);
+        const qs = new URLSearchParams({
+          t: config.token,
+          master: `${masterHost}:${config.port}`,
+          masterName: config.nodeName,
+        });
+        if (mountDrive) qs.set('mountDrive', mountDrive);
+        const bootstrapUrl = `http://${masterHost}:${config.port}/bootstrap/install.ps1?${qs.toString()}`;
+        return sendJson(res, 200, {
+          ok: true,
+          bundleVersion: manifest.version,
+          bootstrapUrl,
+          oneLineCmd: `irm "${bootstrapUrl}" | iex`,
         });
       }
       if (pathname === '/panel-api/config' && req.method === 'PUT') {
@@ -823,6 +996,49 @@ async function handleRequest(req, res) {
         return sendJson(res, 200, { ok: true, peerCount: peers.length });
       }
 
+      // Auto-callback from newly bootstrapped target PC -> pairs clipboard + registers into DeskCraft!
+      if (pathname === '/agent/pair-callback' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const remoteIp = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+        const host = String(body.host || remoteIp).trim();
+        const port = Number(body.port || 3848);
+        const token = String(body.token || '').trim();
+        const nodeName = String(body.nodeName || host).trim();
+        if (!host || !token) return sendJson(res, 400, { error: '回连参数缺失' });
+
+        const peers = (config.peers || []).filter((p) => !(p.host.toLowerCase() === host.toLowerCase() && Number(p.port) === port));
+        peers.push({
+          name: nodeName,
+          host,
+          port,
+          token,
+          installDir: String(body.installDir || ''),
+          bundleVersion: String(body.bundleVersion || ''),
+        });
+        config = await saveConfig({ ...config, peers, clipboardSync: true });
+        syncRemoteToMainDeskCraft({ name: nodeName, host, port, token }).catch(() => {});
+        addLog('PAIR-CB', `${nodeName} (${host}:${port})`, 200, remoteIp);
+        return sendJson(res, 200, { ok: true, peerCount: peers.length });
+      }
+
+      // Live Remote Self-Update Endpoint -> receives updated bundle from Master PC and hot-restarts silently!
+      if (pathname === '/agent/self-update' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = await applySelfUpdate({
+          agentDir: __dirname,
+          files: body.files || [],
+          masterPeer: body.masterPeer || null,
+          getConfig: () => config,
+          saveConfig: async (next) => { config = await saveConfig(next); return config; },
+        });
+        addLog('SELF-UPD', `v${result.version} (${result.updatedCount} files)`, 200, req.socket?.remoteAddress);
+        sendJson(res, 200, result);
+        if (body.restart !== false) {
+          scheduleSilentHotRestart(__dirname, 700);
+        }
+        return;
+      }
+
       if (pathname === '/agent/clipboard' && req.method === 'GET') {
         return sendJson(res, 200, {
           enabled: config.clipboardSync,
@@ -973,3 +1189,19 @@ function restartHttpListener() {
 }
 
 startHttpListener();
+
+// Child nodes automatically check Master PC for updates on startup (after 6s) and every 15 minutes
+if (config.autoSyncFromMaster && config.updateSource?.host) {
+  const runAutoSync = () => {
+    if (!config.autoSyncFromMaster || !config.updateSource?.host) return;
+    checkAndPullFromMaster({
+      agentDir: __dirname,
+      getConfig: () => config,
+      saveConfig: async (next) => { config = await saveConfig(next); return config; },
+      onLog: addLog,
+      autoRestart: true,
+    }).catch(() => {});
+  };
+  setTimeout(runAutoSync, 6000);
+  setInterval(runAutoSync, 15 * 60 * 1000).unref();
+}
