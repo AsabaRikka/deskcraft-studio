@@ -8,6 +8,7 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 const DEFAULT_STATE = {
   folders: [],
+  remoteHosts: [],
   customShelves: {},
   history: [],
   softwareMeta: {},
@@ -31,6 +32,7 @@ export async function loadState() {
       ...DEFAULT_STATE,
       ...parsed,
       folders: Array.isArray(parsed.folders) ? parsed.folders : [],
+      remoteHosts: Array.isArray(parsed.remoteHosts) ? parsed.remoteHosts : [],
       customShelves: parsed.customShelves && typeof parsed.customShelves === 'object' ? parsed.customShelves : {},
       history: Array.isArray(parsed.history) ? parsed.history : [],
       softwareMeta: parsed.softwareMeta && typeof parsed.softwareMeta === 'object' ? parsed.softwareMeta : {},

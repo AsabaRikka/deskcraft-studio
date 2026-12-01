@@ -45,6 +45,16 @@ import {
   setProcessPriority,
   getProcessIconPng,
 } from './processes.mjs';
+import {
+  agentRequest,
+  getRemoteHostById,
+  testRemoteHostConnection,
+  browseRemoteHost,
+  scanRemoteWorkspace,
+  smartClassifyRemoteWorkspace,
+  deepSearchRemoteWorkspace,
+  pipeRemoteStream,
+} from './remote.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -62,6 +72,8 @@ app.get('/api/bootstrap', async (_req, res) => {
     const known = await getKnownWindowsPaths();
     const state = await loadState();
 
+    const remoteMap = new Map((state.remoteHosts || []).map((r) => [r.id, r]));
+
     const workspaces = [
       {
         id: 'desktop',
@@ -70,17 +82,30 @@ app.get('/api/bootstrap', async (_req, res) => {
         accent: '#2563EB',
         icon: 'desktop',
         isSystem: true,
+        isRemote: false,
         exists: existsSync(known.desktop),
       },
-      ...state.folders.map((f) => ({
-        ...f,
-        isSystem: false,
-        exists: existsSync(f.path),
-      })),
+      ...state.folders.map((f) => {
+        const remote = f.remoteHostId ? remoteMap.get(f.remoteHostId) : null;
+        return {
+          ...f,
+          isSystem: false,
+          isRemote: Boolean(f.remoteHostId),
+          remoteHostName: remote?.name || f.remoteHostName || '',
+          exists: f.remoteHostId ? true : existsSync(f.path),
+        };
+      }),
     ];
 
     res.json({
       workspaces,
+      remoteHosts: (state.remoteHosts || []).map((r) => ({
+        id: r.id,
+        name: r.name,
+        host: r.host,
+        port: r.port,
+        addedAt: r.addedAt,
+      })),
       knownPaths: known,
       recentHistoryCount: state.history.length,
     });
@@ -89,10 +114,131 @@ app.get('/api/bootstrap', async (_req, res) => {
   }
 });
 
-// Add custom folder workspace
+// Remote Host Management (Tailscale / LAN DeskCraft Agents)
+app.get('/api/remotes', async (_req, res) => {
+  try {
+    const state = await loadState();
+    res.json({
+      remotes: (state.remoteHosts || []).map((r) => ({
+        id: r.id,
+        name: r.name,
+        host: r.host,
+        port: r.port,
+        addedAt: r.addedAt,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/remotes/test', async (req, res) => {
+  try {
+    const { host, port = 3848, token } = req.body || {};
+    const info = await testRemoteHostConnection({ host, port, token });
+    res.json({ ok: true, info });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/remotes', async (req, res) => {
+  try {
+    const { name, host, port = 3848, token } = req.body || {};
+    const info = await testRemoteHostConnection({ host, port, token });
+    const state = await loadState();
+    const cleanHost = String(host).trim();
+    const cleanPort = Number(port || 3848);
+    const existing = (state.remoteHosts || []).find(
+      (r) => r.host.toLowerCase() === cleanHost.toLowerCase() && Number(r.port) === cleanPort
+    );
+    if (existing) {
+      existing.name = (name || info.nodeName || cleanHost).trim();
+      existing.token = String(token).trim();
+      await saveState(state);
+      return res.json({
+        remote: { id: existing.id, name: existing.name, host: existing.host, port: existing.port, addedAt: existing.addedAt },
+        info,
+      });
+    }
+
+    const remote = {
+      id: makeId('rm'),
+      name: (name || info.nodeName || cleanHost).trim(),
+      host: cleanHost,
+      port: cleanPort,
+      token: String(token).trim(),
+      addedAt: Date.now(),
+    };
+    state.remoteHosts.push(remote);
+    await saveState(state);
+    res.json({
+      remote: { id: remote.id, name: remote.name, host: remote.host, port: remote.port, addedAt: remote.addedAt },
+      info,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/remotes/:id', async (req, res) => {
+  try {
+    const state = await loadState();
+    state.remoteHosts = (state.remoteHosts || []).filter((r) => r.id !== req.params.id);
+    state.folders = state.folders.filter((f) => f.remoteHostId !== req.params.id);
+    await saveState(state);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/remotes/:id/browse', async (req, res) => {
+  try {
+    const remote = await getRemoteHostById(req.params.id);
+    if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+    const targetPath = String(req.query.path || '');
+    const data = await browseRemoteHost(remote, targetPath);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Add custom folder workspace (Local OR Remote Tailscale/LAN host!)
 app.post('/api/workspaces', async (req, res) => {
   try {
-    const { folderPath, name, accent = '#0D9488', icon = 'folder' } = req.body || {};
+    const { folderPath, name, accent = '#0D9488', icon = 'folder', remoteHostId } = req.body || {};
+    const state = await loadState();
+
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '所选远程电脑节点不存在' });
+      if (!folderPath || !String(folderPath).trim()) {
+        return res.status(400).json({ error: '请选择远程电脑上的文件夹路径' });
+      }
+      const cleanPath = String(folderPath).trim();
+      const duplicate = state.folders.find(
+        (f) => f.remoteHostId === remoteHostId && f.path.toLowerCase() === cleanPath.toLowerCase()
+      );
+      if (duplicate) return res.json({ workspace: duplicate, existed: true });
+
+      const folder = {
+        id: makeId('ws'),
+        name: (name || cleanPath.split(/[\\/]/).filter(Boolean).pop() || cleanPath).trim(),
+        path: cleanPath,
+        accent,
+        icon: 'remote',
+        isRemote: true,
+        remoteHostId: remote.id,
+        remoteHostName: remote.name,
+        addedAt: Date.now(),
+      };
+      state.folders.push(folder);
+      await saveState(state);
+      return res.json({ workspace: folder });
+    }
+
     if (!folderPath || !existsSync(folderPath)) {
       return res.status(400).json({ error: '文件夹路径不存在，请检查路径' });
     }
@@ -102,8 +248,9 @@ app.post('/api/workspaces', async (req, res) => {
       return res.status(400).json({ error: '桌面已在默认工作区中' });
     }
 
-    const state = await loadState();
-    const duplicate = state.folders.find((f) => path.resolve(f.path).toLowerCase() === resolved.toLowerCase());
+    const duplicate = state.folders.find(
+      (f) => !f.remoteHostId && path.resolve(f.path).toLowerCase() === resolved.toLowerCase()
+    );
     if (duplicate) {
       return res.json({ workspace: duplicate, existed: true });
     }
@@ -114,6 +261,7 @@ app.post('/api/workspaces', async (req, res) => {
       path: resolved,
       accent,
       icon,
+      isRemote: false,
       addedAt: Date.now(),
     };
     state.folders.push(folder);
@@ -136,12 +284,21 @@ app.delete('/api/workspaces/:id', async (req, res) => {
   }
 });
 
-// Scan workspace files (supports nested subPath drill-down!)
+// Scan workspace files (supports nested subPath drill-down & Remote Agent workspaces!)
 app.get('/api/workspaces/:id/scan', async (req, res) => {
   try {
+    const subPath = String(req.query.subPath || '');
+    const state = await loadState();
+    const ws = state.folders.find((f) => f.id === req.params.id);
+    if (ws?.remoteHostId) {
+      const remote = await getRemoteHostById(ws.remoteHostId);
+      if (!remote) return res.status(404).json({ error: '关联的远程主机配置已移除' });
+      const data = await scanRemoteWorkspace(ws, remote, subPath);
+      return res.json(data);
+    }
+
     const targetPath = await resolveWorkspaceRoot(req.params.id);
     if (!targetPath) return res.status(404).json({ error: '工作区不存在' });
-    const subPath = String(req.query.subPath || '');
     const data = await scanWorkspace(req.params.id, targetPath, subPath);
     res.json(data);
   } catch (err) {
@@ -149,12 +306,21 @@ app.get('/api/workspaces/:id/scan', async (req, res) => {
   }
 });
 
-// Smart AI + Semantic Auto-Classify (folders + files!)
+// Smart AI + Semantic Auto-Classify (Local & Remote folders + files!)
 app.post('/api/workspaces/:id/smart-classify', async (req, res) => {
   try {
+    const { subPath = '' } = req.body || {};
+    const state = await loadState();
+    const ws = state.folders.find((f) => f.id === req.params.id);
+    if (ws?.remoteHostId) {
+      const remote = await getRemoteHostById(ws.remoteHostId);
+      if (!remote) return res.status(404).json({ error: '关联的远程主机不存在' });
+      const result = await smartClassifyRemoteWorkspace(ws, remote, subPath);
+      return res.json(result);
+    }
+
     const targetPath = await resolveWorkspaceRoot(req.params.id);
     if (!targetPath) return res.status(404).json({ error: '工作区不存在' });
-    const { subPath = '' } = req.body || {};
     const result = await smartClassifyDirectory(req.params.id, targetPath, subPath);
     res.json(result);
   } catch (err) {
@@ -261,24 +427,60 @@ app.post('/api/organize/undo/:batchId', async (req, res) => {
   }
 });
 
-// Recursive deep search across subfolders & all mounted workspaces
+// Recursive deep search across local & remote mounted workspaces!
 app.get('/api/files/deep-search', async (req, res) => {
   try {
     const query = String(req.query.q || '');
     const scope = String(req.query.scope || 'all');
     const category = String(req.query.category || 'all');
     const searchContent = req.query.content === '1';
-    const data = await deepSearchFiles({ query, scope, category, searchContent });
-    res.json(data);
+
+    const state = await loadState();
+    const remoteWs = state.folders.filter((f) => Boolean(f.remoteHostId));
+    const singleRemote = scope !== 'all' ? remoteWs.find((f) => f.id === scope) : null;
+
+    if (singleRemote) {
+      const remote = await getRemoteHostById(singleRemote.remoteHostId);
+      const hits = remote
+        ? await deepSearchRemoteWorkspace(singleRemote, remote, { q: query, category, searchContent })
+        : [];
+      return res.json({ query, scope, total: hits.length, results: hits });
+    }
+
+    const localData = await deepSearchFiles({ query, scope, category, searchContent });
+    let combined = [...localData.results];
+
+    if (scope === 'all' && remoteWs.length > 0) {
+      const remoteJobs = await Promise.allSettled(
+        remoteWs.map(async (ws) => {
+          const remote = await getRemoteHostById(ws.remoteHostId);
+          if (!remote) return [];
+          return deepSearchRemoteWorkspace(ws, remote, { q: query, category, searchContent });
+        })
+      );
+      for (const r of remoteJobs) {
+        if (r.status === 'fulfilled') combined = combined.concat(r.value);
+      }
+      combined.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      combined = combined.slice(0, 120);
+    }
+
+    res.json({ query, scope, total: combined.length, results: combined });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// File operations, live edit, creation & range-streaming media preview
+// File operations, live edit, creation & range-streaming media preview (Local + Remote proxy!)
 app.get('/api/files/stream', async (req, res) => {
   try {
     const targetPath = String(req.query.path || '');
+    const remoteHostId = String(req.query.remoteHostId || '');
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).end();
+      return pipeRemoteStream(req, res, remote, targetPath);
+    }
     if (!(await isPathAllowed(targetPath)) || !existsSync(targetPath)) {
       return res.status(404).end();
     }
@@ -291,6 +493,12 @@ app.get('/api/files/stream', async (req, res) => {
 app.get('/api/files/image', async (req, res) => {
   try {
     const targetPath = String(req.query.path || '');
+    const remoteHostId = String(req.query.remoteHostId || '');
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).end();
+      return pipeRemoteStream(req, res, remote, targetPath);
+    }
     if (!(await isPathAllowed(targetPath)) || !existsSync(targetPath)) {
       return res.status(404).end();
     }
@@ -303,6 +511,13 @@ app.get('/api/files/image', async (req, res) => {
 app.get('/api/files/text', async (req, res) => {
   try {
     const targetPath = String(req.query.path || '');
+    const remoteHostId = String(req.query.remoteHostId || '');
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const preview = await agentRequest(remote, `/agent/text?path=${encodeURIComponent(targetPath)}`);
+      return res.json(preview);
+    }
     const preview = await readTextPreview(targetPath);
     res.json(preview);
   } catch (err) {
@@ -312,7 +527,16 @@ app.get('/api/files/text', async (req, res) => {
 
 app.post('/api/files/write', async (req, res) => {
   try {
-    const { targetPath, content } = req.body || {};
+    const { targetPath, content, remoteHostId } = req.body || {};
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const result = await agentRequest(remote, '/agent/write', {
+        method: 'POST',
+        body: { targetPath, content },
+      });
+      return res.json(result);
+    }
     const result = await writeTextFile(targetPath, content);
     res.json(result);
   } catch (err) {
@@ -322,7 +546,16 @@ app.post('/api/files/write', async (req, res) => {
 
 app.post('/api/files/create', async (req, res) => {
   try {
-    const { parentDir, fileName, content = '' } = req.body || {};
+    const { parentDir, fileName, content = '', remoteHostId } = req.body || {};
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const created = await agentRequest(remote, '/agent/create', {
+        method: 'POST',
+        body: { parentDir, fileName, content },
+      });
+      return res.json(created);
+    }
     const created = await createNewTextFile(parentDir, fileName, content);
     res.json(created);
   } catch (err) {
@@ -362,7 +595,16 @@ app.post('/api/files/mkdir', async (req, res) => {
 
 app.post('/api/files/rename', async (req, res) => {
   try {
-    const { itemPath, newName } = req.body || {};
+    const { itemPath, newName, remoteHostId } = req.body || {};
+    if (remoteHostId) {
+      const remote = await getRemoteHostById(remoteHostId);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const renamed = await agentRequest(remote, '/agent/rename', {
+        method: 'POST',
+        body: { itemPath, newName },
+      });
+      return res.json(renamed);
+    }
     const renamed = await renameFileItem(itemPath, newName);
     res.json(renamed);
   } catch (err) {
