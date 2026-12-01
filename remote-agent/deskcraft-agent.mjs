@@ -893,6 +893,43 @@ async function handleRequest(req, res) {
           davUrl: `http://${bestHost}:${config.port}/dav`,
         });
       }
+      // Mount a paired remote peer directly onto THIS PC as a local Windows Explorer drive (e.g. Y:\)!
+      if (pathname === '/panel-api/mount-peer' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const drive = String(body.drive || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
+        const peerHost = String(body.host || '').trim();
+        const peers = Array.isArray(config.peers) ? config.peers : [];
+        const peer = peerHost
+          ? peers.find((p) => p.host.toLowerCase() === peerHost.toLowerCase() || (p.name && p.name.toLowerCase() === peerHost.toLowerCase()))
+          : peers[0];
+        if (!peer) {
+          return sendJson(res, 400, { error: '当前没有已配对的远程电脑，请先连接或部署对方电脑' });
+        }
+        const sys = await getSystemPathsAndDrives();
+        const safePeer = String(peer.name || peer.host).replace(/[<>:"/\\|?*]/g, '_');
+        const batContent = buildMountBatScript({
+          nodeName: peer.name || peer.host,
+          host: peer.host,
+          port: peer.port || 3848,
+          token: peer.token,
+          driveLetter: drive,
+        });
+        const outDir = sys.desktop && existsSync(sys.desktop) ? sys.desktop : __dirname;
+        const outFile = path.join(outDir, `挂载_${safePeer}_为${drive}盘.bat`);
+        await fs.writeFile(outFile, batContent, 'utf8');
+        if (body.runNow !== false) {
+          const escFile = outFile.replace(/'/g, "''");
+          runPowerShell(`Start-Process -FilePath 'cmd.exe' -ArgumentList '/c "${escFile}"'`).catch(() => {});
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          peerName: peer.name || peer.host,
+          host: peer.host,
+          drive,
+          filePath: outFile,
+          message: `正在把 ${peer.name || peer.host} 挂载为本机 ${drive}:\\（如首次弹出管理员授权请点「是」）`,
+        });
+      }
       if (pathname === '/panel-api/mount-script' && req.method === 'GET') {
         const drive = String(urlObj.searchParams.get('drive') || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
         const net = getNetworkAddresses();

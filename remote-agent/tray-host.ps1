@@ -264,9 +264,9 @@ $txtTarget.Size = New-Object System.Drawing.Size(380, 24)
 $cardDeploy.Controls.Add($txtTarget)
 
 $chkMountPeer = New-Object System.Windows.Forms.CheckBox
-$chkMountPeer.Text = '首次部署时自动把本机挂为对方资源管理器 Y: 盘'
+$chkMountPeer.Text = '部署后自动双向挂载盘符（互相把对方挂为 Y: 盘）'
 $chkMountPeer.ForeColor = $cSub
-$chkMountPeer.Checked = $false
+$chkMountPeer.Checked = $true
 $chkMountPeer.Location = New-Object System.Drawing.Point(14, 84)
 $chkMountPeer.Size = New-Object System.Drawing.Size(380, 20)
 $cardDeploy.Controls.Add($chkMountPeer)
@@ -304,6 +304,9 @@ $btnDeployOne.Add_Click({
     $lblDeployHint.ForeColor = $cGreen
     $lblDeployHint.Text = "✓ $($res.message)"
     Show-Feedback "✓ $($res.message)"
+    if ($chkMountPeer.Checked) {
+      $null = Invoke-PanelApi -Path '/panel-api/mount-peer' -Method 'POST' -Body @{ host = $res.host; drive = 'Y'; runNow = $true }
+    }
     Refresh-PanelData
   } elseif ($res.mode -eq 'bootstrap-needed') {
     if ($res.oneLineCmd) {
@@ -467,15 +470,35 @@ $btnPair.Add_Click({
 })
 $cardClip.Controls.Add($btnPair)
 
+$btnMountPeerNow = New-Object System.Windows.Forms.Button
+$btnMountPeerNow.Text = '把已配对电脑挂为本机 Y: 盘'
+$btnMountPeerNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnMountPeerNow.FlatAppearance.BorderSize = 0
+$btnMountPeerNow.BackColor = $cDark
+$btnMountPeerNow.ForeColor = [System.Drawing.Color]::White
+$btnMountPeerNow.Font = $fontBold
+$btnMountPeerNow.Location = New-Object System.Drawing.Point(14, 140)
+$btnMountPeerNow.Size = New-Object System.Drawing.Size(188, 32)
+$btnMountPeerNow.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnMountPeerNow.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/mount-peer' -Method 'POST' -Body @{ drive = 'Y'; runNow = $true }
+  if ($r -and $r.ok) {
+    Show-Feedback "✓ $($r.message)"
+  } else {
+    Show-Feedback '暂无已配对电脑，请先连接目标电脑' $true
+  }
+})
+$cardClip.Controls.Add($btnMountPeerNow)
+
 $btnPullMaster = New-Object System.Windows.Forms.Button
-$btnPullMaster.Text = '立即从主电脑拉取最新节点版本'
+$btnPullMaster.Text = '从主电脑同步最新版'
 $btnPullMaster.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnPullMaster.FlatAppearance.BorderColor = $cBorder
 $btnPullMaster.BackColor = $cBlueSoft
 $btnPullMaster.ForeColor = $cBlue
 $btnPullMaster.Font = $fontBold
-$btnPullMaster.Location = New-Object System.Drawing.Point(14, 140)
-$btnPullMaster.Size = New-Object System.Drawing.Size(380, 32)
+$btnPullMaster.Location = New-Object System.Drawing.Point(210, 140)
+$btnPullMaster.Size = New-Object System.Drawing.Size(184, 32)
 $btnPullMaster.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnPullMaster.Visible = $false
 $btnPullMaster.Add_Click({
@@ -492,11 +515,11 @@ $btnPullMaster.Add_Click({
 $cardClip.Controls.Add($btnPullMaster)
 
 $lblMasterHint = New-Object System.Windows.Forms.Label
-$lblMasterHint.Text = '提示：已配对电脑也支持自动跟随主电脑更新（启动时及每 15 分钟自动静默同步）。'
+$lblMasterHint.Text = '支持双向挂为资源管理器 Y 盘 + 开机/每15分钟自动同步版本'
 $lblMasterHint.Font = $fontSmall
 $lblMasterHint.ForeColor = $cMuted
-$lblMasterHint.Location = New-Object System.Drawing.Point(14, 142)
-$lblMasterHint.Size = New-Object System.Drawing.Size(380, 32)
+$lblMasterHint.Location = New-Object System.Drawing.Point(210, 142)
+$lblMasterHint.Size = New-Object System.Drawing.Size(184, 32)
 $cardClip.Controls.Add($lblMasterHint)
 
 # =========================================================================
@@ -845,7 +868,7 @@ function Refresh-PanelData {
   }
 
   if ($c.updateSource -and $c.updateSource.host) {
-    $btnPullMaster.Text = "立即从主电脑 $($c.updateSource.name) ($($c.updateSource.host)) 同步最新版"
+    $btnPullMaster.Text = "从主电脑同步最新版"
     $btnPullMaster.Visible = $true
     $lblMasterHint.Visible = $false
   } else {

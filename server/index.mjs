@@ -210,25 +210,47 @@ app.post('/api/remotes/auto-pair', async (req, res) => {
     const cleanHost = String(host).trim();
     const cleanPort = Number(port || 3848);
     const cleanName = String(name || cleanHost).trim();
-    const existing = (state.remoteHosts || []).find(
+    let remote = (state.remoteHosts || []).find(
       (r) => r.host.toLowerCase() === cleanHost.toLowerCase() && Number(r.port) === cleanPort
     );
-    if (existing) {
-      existing.name = cleanName;
-      existing.token = String(token).trim();
-      await saveState(state);
-      return res.json({ ok: true, remote: { id: existing.id, name: existing.name, host: existing.host, port: existing.port } });
+    if (remote) {
+      remote.name = cleanName;
+      remote.token = String(token).trim();
+    } else {
+      remote = {
+        id: makeId('rm'),
+        name: cleanName,
+        host: cleanHost,
+        port: cleanPort,
+        token: String(token).trim(),
+        addedAt: Date.now(),
+      };
+      state.remoteHosts = state.remoteHosts || [];
+      state.remoteHosts.push(remote);
     }
-    const remote = {
-      id: makeId('rm'),
-      name: cleanName,
-      host: cleanHost,
-      port: cleanPort,
-      token: String(token).trim(),
-      addedAt: Date.now(),
-    };
-    state.remoteHosts = state.remoteHosts || [];
-    state.remoteHosts.push(remote);
+
+    // Automatically pin remote PC's Desktop into the left sidebar if none pinned yet!
+    const hasWs = (state.folders || []).some((f) => f.remoteHostId === remote.id);
+    if (!hasWs) {
+      try {
+        const info = await testRemoteHostConnection({ host: remote.host, port: remote.port, token: remote.token });
+        const remoteDesktop = info?.system?.desktop || info?.system?.drives?.[0] || 'C:\\';
+        state.folders.push({
+          id: makeId('ws'),
+          name: `${remote.name} 的桌面`,
+          path: remoteDesktop,
+          accent: '#0284C7',
+          icon: 'remote',
+          isRemote: true,
+          remoteHostId: remote.id,
+          remoteHostName: remote.name,
+          addedAt: Date.now(),
+        });
+      } catch {
+        // Best-effort auto-pin; remote host is still saved even if temporarily restarting
+      }
+    }
+
     await saveState(state);
     res.json({ ok: true, remote: { id: remote.id, name: remote.name, host: remote.host, port: remote.port } });
   } catch (err) {
