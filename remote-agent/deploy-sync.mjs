@@ -383,14 +383,13 @@ if ($mountDrive) {
   if (-not $smbMounted) {
     Write-Host "      主电脑尚未开启 SMB 共享，自动回退为 WebDAV 挂载 $($mountDrive): 盘..." -ForegroundColor DarkYellow
     try {
-      $desktopDir = [Environment]::GetFolderPath('Desktop')
-      if (-not $desktopDir) { $desktopDir = $installDir }
-      $batPath = Join-Path $desktopDir "挂载主电脑_为$($mountDrive)盘.bat"
+      $batPath = Join-Path $env:TEMP "dc_mount_$($mountDrive).bat"
       $mwc = New-Object System.Net.WebClient
       $mwc.Headers.Add('X-Agent-Token', $masterToken)
       $mwc.DownloadFile("$masterBase/bootstrap/mount-master.bat?drive=$mountDrive", $batPath)
       $mwc.Dispose()
       Start-Process -FilePath 'cmd.exe' -ArgumentList "/c \`"$batPath\`"" -Wait
+      Remove-Item $batPath -Force -ErrorAction SilentlyContinue
     } catch {
       Write-Host "      自动挂载提示：$($_.Exception.Message)" -ForegroundColor DarkYellow
     }
@@ -503,7 +502,7 @@ export function scheduleSilentHotRestart(agentDir, delayMs = 700) {
     `ping 127.0.0.1 -n ${waitSec + 1} >nul`,
     ...killParts,
     'ping 127.0.0.1 -n 2 >nul',
-    `start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${trayScript}" --silent --replace`,
+    `start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${trayScript}" --silent --replace`,
   ].join(' & ');
 
   const child = spawn('cmd.exe', ['/c', cmdLine], {
@@ -765,12 +764,7 @@ export async function deployOrUpdateTarget({
         message: `已通过 Tailscale SSH 自动安装到 ${parsed.host} 的 Documents\\DeskCraft-Remote-Agent 并建立双向连接！`,
       };
     } catch (sshErr) {
-      // SSH needed password/key or failed -> fall through cleanly to Tier 3 with exact hint
-      const sys = await getSystemPathsAndDrives();
-      const safeTarget = parsed.host.replace(/[<>:"/\\|?*]/g, '_');
-      const outDir = sys.desktop && existsSync(sys.desktop) ? sys.desktop : agentDir;
-      const batPath = path.join(outDir, `首次一键安装并连接_${safeTarget}.bat`);
-      await fs.writeFile(batPath, renderBootstrapBat({ masterName, bootstrapUrl }), 'utf8');
+      // SSH needed password/key or failed -> fall through cleanly to Tier 3 (NO Desktop .bat clutter!)
       return {
         ok: true,
         mode: 'bootstrap-needed',
@@ -779,21 +773,14 @@ export async function deployOrUpdateTarget({
         host: parsed.host,
         bootstrapUrl,
         oneLineCmd,
-        batPath,
-        message: `目标 ${parsed.host} 的 SSH 未配置免密登录；已复制首次安装命令并在桌面生成脚本，在对方运行一次即可安装到 Documents 并自动回连（以后更新全自动一键推送）！`,
+        message: `目标 ${parsed.host} 尚未运行节点且 SSH 未免密；已复制一行安装命令，在对方 PowerShell 粘贴运行一次即装入 Documents 并自动回连，以后直接一键秒推！`,
       };
     }
   }
 
   // =========================================================================
-  // TIER 3: Fresh Windows PC (no agent & no SSH 22 yet) -> 1-time bootstrap
+  // TIER 3: Fresh Windows PC (no agent & no SSH 22 yet) -> 1-line command only (ZERO Desktop clutter!)
   // =========================================================================
-  const sys = await getSystemPathsAndDrives();
-  const safeTarget = parsed.host.replace(/[<>:"/\\|?*]/g, '_');
-  const outDir = sys.desktop && existsSync(sys.desktop) ? sys.desktop : agentDir;
-  const batPath = path.join(outDir, `首次一键安装并连接_${safeTarget}.bat`);
-  await fs.writeFile(batPath, renderBootstrapBat({ masterName, bootstrapUrl }), 'utf8');
-
   return {
     ok: true,
     mode: 'bootstrap-needed',
@@ -801,7 +788,6 @@ export async function deployOrUpdateTarget({
     host: parsed.host,
     bootstrapUrl,
     oneLineCmd,
-    batPath,
-    message: `首次部署 ${parsed.host}（尚未安装节点且未开 SSH）：已复制一行 PowerShell 命令并在桌面生成脚本，在对方运行一次即自动装入 Documents 并完成双向配对；以后更新直接一键推送！`,
+    message: `首次部署 ${parsed.host}：已复制一行 PowerShell 安装命令，去对方粘贴运行一次即自动装入 Documents 并双向配对，以后更新直接一键直推！`,
   };
 }

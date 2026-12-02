@@ -14,6 +14,9 @@
  *   - Opens Windows Firewall TCP 445 inbound ONLY for Tailscale (100.64.0.0/10) & LocalSubnet.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -26,13 +29,22 @@ export function generateSmbPassword() {
   return `Dc!${crypto.randomBytes(14).toString('base64url')}9aA`;
 }
 
-function runPs(script, timeout = 30000) {
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  return execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-    { maxBuffer: 1024 * 1024 * 4, timeout }
-  );
+/**
+ * Execute a PowerShell script via a temporary UTF-8 BOM file in os.tmpdir() (auto-deleted),
+ * completely eliminating Windows `spawn ENAMETOOLONG` command-line length errors!
+ */
+async function runPsFile(script, timeout = 30000) {
+  const tmpFile = path.join(os.tmpdir(), `dc-ps-${crypto.randomBytes(6).toString('hex')}.ps1`);
+  await fs.writeFile(tmpFile, '\uFEFF' + script, 'utf8');
+  try {
+    return await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpFile],
+      { maxBuffer: 1024 * 1024 * 4, timeout }
+    );
+  } finally {
+    await fs.unlink(tmpFile).catch(() => {});
+  }
 }
 
 /**
@@ -40,7 +52,7 @@ function runPs(script, timeout = 30000) {
  */
 export async function getLocalSmbShares() {
   try {
-    const { stdout } = await runPs(`
+    const { stdout } = await runPsFile(`
       $shares = @(Get-SmbShare -Name 'DC_*' -ErrorAction SilentlyContinue | ForEach-Object {
         $ltr = ($_.Name -replace '^DC_', '').ToUpper()
         [ordered]@{ letter = $ltr; share = $_.Name; path = $_.Path }
@@ -126,7 +138,7 @@ if (-not (Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue
 }
 
 /**
- * Enable local SMB full-disk sharing (prompts UAC once if not already elevated).
+ * Enable local SMB full-disk sharing (prompts UAC once via short temp .ps1 file — NEVER ENAMETOOLONG!).
  */
 export async function enableLocalSmbSharing({ getSystemPathsAndDrives, getConfig, saveConfig }) {
   const sys = await getSystemPathsAndDrives();
@@ -135,18 +147,23 @@ export async function enableLocalSmbSharing({ getSystemPathsAndDrives, getConfig
   const drives = sys.drives && sys.drives.length > 0 ? sys.drives : ['C:\\'];
 
   const psElevated = buildElevatedSmbSetupPs({ drives, smbPassword });
-  const b64 = Buffer.from(psElevated, 'utf16le').toString('base64');
+  const elevatedTmp = path.join(os.tmpdir(), `dc-smb-elev-${crypto.randomBytes(6).toString('hex')}.ps1`);
+  await fs.writeFile(elevatedTmp, '\uFEFF' + psElevated, 'utf8');
+  const escTmp = elevatedTmp.replace(/'/g, "''");
 
-  // Check if current process is already admin; if not, trigger one-time UAC prompt cleanly
-  await runPs(`
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    if ($isAdmin) {
-      & powershell.exe -NoProfile -EncodedCommand '${b64}'
-    } else {
-      $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand ${b64}'
-      if ($p.ExitCode -ne 0) { throw "管理员授权未通过或执行失败 (ExitCode=$($p.ExitCode))" }
-    }
-  `, 90000);
+  try {
+    await runPsFile(`
+      $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      if ($isAdmin) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escTmp}'
+      } else {
+        $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${escTmp}"'
+        if ($p.ExitCode -ne 0) { throw "管理员授权未通过或执行失败 (ExitCode=$($p.ExitCode))" }
+      }
+    `, 90000);
+  } finally {
+    await fs.unlink(elevatedTmp).catch(() => {});
+  }
 
   const status = await getLocalSmbShares();
   if (!status.ready) {
@@ -173,15 +190,21 @@ export async function enableLocalSmbSharing({ getSystemPathsAndDrives, getConfig
  */
 export async function disableLocalSmbSharing({ getConfig, saveConfig }) {
   const ps = `Get-SmbShare -Name 'DC_*' -ErrorAction SilentlyContinue | Remove-SmbShare -Force`;
-  const b64 = Buffer.from(ps, 'utf16le').toString('base64');
-  await runPs(`
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    if ($isAdmin) {
-      & powershell.exe -NoProfile -EncodedCommand '${b64}'
-    } else {
-      Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand ${b64}'
-    }
-  `, 45000);
+  const tmpFile = path.join(os.tmpdir(), `dc-smb-off-${crypto.randomBytes(6).toString('hex')}.ps1`);
+  await fs.writeFile(tmpFile, '\uFEFF' + ps, 'utf8');
+  const escTmp = tmpFile.replace(/'/g, "''");
+  try {
+    await runPsFile(`
+      $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      if ($isAdmin) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escTmp}'
+      } else {
+        Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${escTmp}"'
+      }
+    `, 45000);
+  } finally {
+    await fs.unlink(tmpFile).catch(() => {});
+  }
   const cfg = getConfig();
   await saveConfig({ ...cfg, smbEnabled: false });
   return { ok: true, message: '已关闭本机 SMB 整盘共享' };
@@ -210,7 +233,7 @@ export async function mountPeerSmbDrives({
   const escPass = String(smbPassword).replace(/'/g, "''");
   const escName = safeName.replace(/'/g, "''");
 
-  const { stdout } = await runPs(`
+  const { stdout } = await runPsFile(`
     $ErrorActionPreference = 'Continue'
     $remoteHost = '${escHost}'
     $remoteName = '${escName}'

@@ -1,9 +1,9 @@
-﻿# DeskCraft Remote Agent — Native Windows System Tray Popover Host (100% Portable)
+﻿# DeskCraft Remote Agent — Modern Rounded WPF Floating Tray Popover (100% Zero-Dep Portable)
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName System.Net.Http
-
-[System.Windows.Forms.Application]::EnableVisualStyles()
 
 $ErrorActionPreference = 'SilentlyContinue'
 $agentDir = $PSScriptRoot
@@ -12,7 +12,7 @@ $configPath = Join-Path $agentDir 'agent-config.json'
 $isSilent = ($args -contains '--silent')
 $isReplace = ($args -contains '--replace')
 
-# Single instance guard via Mutex (retries silently when hot-restarting via --replace)
+# Single instance guard via Mutex
 $createdNew = $false
 $mutex = $null
 $maxAttempts = if ($isReplace) { 14 } else { 1 }
@@ -22,7 +22,6 @@ for ($attempt = 0; $attempt -lt $maxAttempts; $attempt++) {
   $mutex.Dispose()
   if ($isReplace) { Start-Sleep -Milliseconds 350 }
 }
-
 if (-not $createdNew) {
   if (-not $isSilent -and -not $isReplace) {
     [System.Windows.Forms.MessageBox]::Show(
@@ -50,7 +49,7 @@ function Invoke-PanelApi {
     [string]$Path,
     [string]$Method = 'GET',
     [hashtable]$Body = $null,
-    [int]$TimeoutSec = 10
+    [int]$TimeoutSec = 12
   )
   $port = Get-AgentPort
   $uri = "http://127.0.0.1:$port$Path"
@@ -88,7 +87,6 @@ function Resolve-NodeExe {
 }
 
 function Start-AgentProcess {
-  # Clear any stray orphan deskcraft-agent.mjs so port never collides with a zombie!
   try {
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
       $_.CommandLine -like '*deskcraft-agent.mjs*'
@@ -141,766 +139,698 @@ $script:nodeProc = Start-AgentProcess
 Start-Sleep -Milliseconds 850
 
 # =========================================================================
-# Native Floating Tray Popover Window (Compact 2-Tab Architecture)
+# Modern Rounded WPF Floating Card UI (Inspired by clean pill-card design)
 # =========================================================================
-$fontBase = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
-$fontBold = New-Object System.Drawing.Font('Microsoft YaHei UI', 9, [System.Drawing.FontStyle]::Bold)
-$fontTitle = New-Object System.Drawing.Font('Microsoft YaHei UI', 10.5, [System.Drawing.FontStyle]::Bold)
-$fontSmall = New-Object System.Drawing.Font('Microsoft YaHei UI', 8)
-$fontMono = New-Object System.Drawing.Font('Consolas', 8.5)
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="拾境 DeskCraft 远程协同节点"
+        Width="448" Height="504"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        FontFamily="Microsoft YaHei UI">
+  <Window.Resources>
+    <Style x:Key="PillTabBtn" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#475569"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Opacity" Value="0.88"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
 
-$cBg = [System.Drawing.Color]::FromArgb(246, 247, 249)
-$cCard = [System.Drawing.Color]::White
-$cInk = [System.Drawing.Color]::FromArgb(15, 23, 42)
-$cSub = [System.Drawing.Color]::FromArgb(71, 85, 105)
-$cMuted = [System.Drawing.Color]::FromArgb(100, 116, 139)
-$cBorder = [System.Drawing.Color]::FromArgb(203, 213, 225)
-$cBlue = [System.Drawing.Color]::FromArgb(37, 99, 235)
-$cBlueSoft = [System.Drawing.Color]::FromArgb(239, 246, 255)
-$cGreen = [System.Drawing.Color]::FromArgb(5, 150, 105)
-$cDark = [System.Drawing.Color]::FromArgb(15, 23, 42)
-$cRose = [System.Drawing.Color]::FromArgb(225, 29, 72)
+    <Style x:Key="IconBtn" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#64748B"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="8">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#E2E8F0"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
 
-$form = New-Object System.Windows.Forms.Form
-$form.Text = '拾境 DeskCraft 远程协同节点'
-$form.Size = New-Object System.Drawing.Size(436, 628)
-$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$form.ShowInTaskbar = $false
-$form.TopMost = $true
-$form.BackColor = $cBg
-$form.Font = $fontBase
+    <Style x:Key="SoftBlueBtn" TargetType="Button">
+      <Setter Property="Background" Value="#EDF4FF"/>
+      <Setter Property="Foreground" Value="#2563EB"/>
+      <Setter Property="BorderBrush" Value="#BFDBFE"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#DBEAFE"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
 
-$form.Add_Paint({
-  param($s, $e)
-  $pen = New-Object System.Drawing.Pen($cBorder, 1)
-  $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
-  $pen.Dispose()
-})
+    <Style x:Key="MiniPillBtn" TargetType="Button">
+      <Setter Property="Background" Value="#F1F5F9"/>
+      <Setter Property="Foreground" Value="#1E293B"/>
+      <Setter Property="BorderBrush" Value="#E2E8F0"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="9,3.5"/>
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#E2E8F0"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
 
-# Header Bar
-$header = New-Object System.Windows.Forms.Panel
-$header.Location = New-Object System.Drawing.Point(1, 1)
-$header.Size = New-Object System.Drawing.Size(434, 54)
-$header.BackColor = $cCard
-$form.Controls.Add($header)
+    <Style x:Key="PillToggle" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="track" Width="36" Height="20" CornerRadius="10" Background="#CBD5E1" Padding="2">
+              <Ellipse x:Name="knob" Width="16" Height="16" Fill="White" HorizontalAlignment="Left">
+                <Ellipse.Effect>
+                  <DropShadowEffect BlurRadius="3" ShadowDepth="1" Opacity="0.2"/>
+                </Ellipse.Effect>
+              </Ellipse>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="track" Property="Background" Value="#2563EB"/>
+                <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
 
-$logoLbl = New-Object System.Windows.Forms.Label
-$logoLbl.Text = '拾'
-$logoLbl.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 12, [System.Drawing.FontStyle]::Bold)
-$logoLbl.ForeColor = [System.Drawing.Color]::White
-$logoLbl.BackColor = $cBlue
-$logoLbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-$logoLbl.Location = New-Object System.Drawing.Point(14, 10)
-$logoLbl.Size = New-Object System.Drawing.Size(34, 34)
-$header.Controls.Add($logoLbl)
+    <Style x:Key="RoundedTextBox" TargetType="TextBox">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="Foreground" Value="#0F172A"/>
+      <Setter Property="BorderBrush" Value="#E2E8F0"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="2,0"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsFocused" Value="True">
+                <Setter TargetName="bd" Property="BorderBrush" Value="#3B82F6"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
 
-$titleLbl = New-Object System.Windows.Forms.Label
-$titleLbl.Text = '拾境 · 远程协同节点'
-$titleLbl.Font = $fontTitle
-$titleLbl.ForeColor = $cInk
-$titleLbl.Location = New-Object System.Drawing.Point(58, 8)
-$titleLbl.Size = New-Object System.Drawing.Size(210, 20)
-$header.Controls.Add($titleLbl)
+  <!-- Outer Shadow Wrapper -->
+  <Grid Margin="12">
+    <Border Background="#F5F6F8" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="18">
+      <Border.Effect>
+        <DropShadowEffect Color="#0F172A" BlurRadius="22" ShadowDepth="4" Opacity="0.16"/>
+      </Border.Effect>
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
-$statusLbl = New-Object System.Windows.Forms.Label
-$statusLbl.Text = '● 运行中 · 端口 3848'
-$statusLbl.Font = $fontSmall
-$statusLbl.ForeColor = $cGreen
-$statusLbl.Location = New-Object System.Drawing.Point(58, 30)
-$statusLbl.Size = New-Object System.Drawing.Size(320, 16)
-$header.Controls.Add($statusLbl)
+        <!-- TOP HEADER: Segmented Pill Tabs + Refresh / Pin / Close -->
+        <Border Grid.Row="0" Background="#FAFBFD" CornerRadius="18,18,0,0" Padding="12,10,10,10" BorderBrush="#ECEFF4" BorderThickness="0,0,0,1">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-$btnClose = New-Object System.Windows.Forms.Button
-$btnClose.Text = '✕'
-$btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnClose.FlatAppearance.BorderSize = 0
-$btnClose.ForeColor = $cMuted
-$btnClose.BackColor = $cCard
-$btnClose.Location = New-Object System.Drawing.Point(392, 11)
-$btnClose.Size = New-Object System.Drawing.Size(30, 30)
-$btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnClose.Add_Click({ $form.Hide() })
-$header.Controls.Add($btnClose)
+            <Border Grid.Column="0" Background="#EAECEF" CornerRadius="11" Padding="3" HorizontalAlignment="Left">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="btnTabSync" Style="{StaticResource PillTabBtn}" Background="White" Foreground="#2563EB">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="协同" VerticalAlignment="Center"/>
+                    <Ellipse x:Name="dotLive" Width="6" Height="6" Fill="#22C55E" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+                <Button x:Name="btnTabDisk" Style="{StaticResource PillTabBtn}">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="磁盘" VerticalAlignment="Center"/>
+                    <Ellipse x:Name="dotSmb" Width="6" Height="6" Fill="#CBD5E1" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+                <Button x:Name="btnTabCfg" Style="{StaticResource PillTabBtn}">
+                  <TextBlock Text="设置" VerticalAlignment="Center"/>
+                </Button>
+                <Button x:Name="btnTabLog" Style="{StaticResource PillTabBtn}">
+                  <TextBlock Text="日志" VerticalAlignment="Center"/>
+                </Button>
+              </StackPanel>
+            </Border>
 
-# 2-Tab Navigation Bar
-$tabBar = New-Object System.Windows.Forms.Panel
-$tabBar.Location = New-Object System.Drawing.Point(14, 62)
-$tabBar.Size = New-Object System.Drawing.Size(408, 34)
-$tabBar.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-$form.Controls.Add($tabBar)
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="btnRefresh" Style="{StaticResource IconBtn}" ToolTip="刷新状态" Content="↻"/>
+              <Button x:Name="btnPin" Style="{StaticResource IconBtn}" ToolTip="固定窗口（点击外部不隐藏）" Content="📌"/>
+              <Button x:Name="btnClose" Style="{StaticResource IconBtn}" ToolTip="收起到托盘" Content="✕"/>
+            </StackPanel>
+          </Grid>
+        </Border>
 
-$btnTabDeploy = New-Object System.Windows.Forms.Button
-$btnTabDeploy.Text = '一键部署与同步'
-$btnTabDeploy.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnTabDeploy.FlatAppearance.BorderSize = 0
-$btnTabDeploy.Font = $fontBold
-$btnTabDeploy.Location = New-Object System.Drawing.Point(3, 3)
-$btnTabDeploy.Size = New-Object System.Drawing.Size(200, 28)
-$btnTabDeploy.Cursor = [System.Windows.Forms.Cursors]::Hand
-$tabBar.Controls.Add($btnTabDeploy)
+        <!-- MAIN BODY -->
+        <Grid Grid.Row="1" Margin="14,10,14,10">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
 
-$btnTabConfig = New-Object System.Windows.Forms.Button
-$btnTabConfig.Text = '本机参数与 Y 盘挂载'
-$btnTabConfig.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnTabConfig.FlatAppearance.BorderSize = 0
-$btnTabConfig.Font = $fontBold
-$btnTabConfig.Location = New-Object System.Drawing.Point(205, 3)
-$btnTabConfig.Size = New-Object System.Drawing.Size(200, 28)
-$btnTabConfig.Cursor = [System.Windows.Forms.Cursors]::Hand
-$tabBar.Controls.Add($btnTabConfig)
+          <!-- Compact Feedback Banner (hidden when empty) -->
+          <Border x:Name="toastBanner" Grid.Row="0" Visibility="Collapsed" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="9" Padding="10,5" Margin="0,0,0,8">
+            <TextBlock x:Name="txtToast" FontSize="11.5" Foreground="#047857" TextWrapping="Wrap"/>
+          </Border>
 
-# Toast Feedback Strip
-$toastLbl = New-Object System.Windows.Forms.Label
-$toastLbl.Text = ''
-$toastLbl.Font = $fontSmall
-$toastLbl.ForeColor = $cBlue
-$toastLbl.Location = New-Object System.Drawing.Point(14, 100)
-$toastLbl.Size = New-Object System.Drawing.Size(408, 28)
-$form.Controls.Add($toastLbl)
+          <!-- TAB 1: 协同 (Hero Card + Clean Progress Rows matching Image 2) -->
+          <StackPanel x:Name="viewSync" Grid.Row="1">
+            <!-- Hero Device & Target Deploy Card -->
+            <Border Background="#ECEFF3" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="14" Padding="13,12,13,12" Margin="0,0,0,10">
+              <StackPanel>
+                <Grid Margin="0,0,0,10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="🖥" FontSize="14" Margin="0,0,7,0" VerticalAlignment="Center" Foreground="#475569"/>
+                    <TextBlock x:Name="txtHeroTitle" Text="正在连接本地节点..." FontSize="13.5" FontWeight="Bold" Foreground="#1E293B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                  <Border x:Name="badgePill" Grid.Column="1" CornerRadius="10" Padding="9,3.5" VerticalAlignment="Center">
+                    <Border.Background>
+                      <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                        <GradientStop Color="#3B82F6" Offset="0"/>
+                        <GradientStop Color="#6366F1" Offset="1"/>
+                      </LinearGradientBrush>
+                    </Border.Background>
+                    <TextBlock x:Name="txtBadge" Text="◆ 在线" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                  </Border>
+                </Grid>
+
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="txtTarget" Grid.Column="0" Style="{StaticResource RoundedTextBox}" FontFamily="Consolas" Height="34" ToolTip="填入目标电脑 Tailscale IP 或主机名（如 harness 或 100.x.y.z）"/>
+                  <Button x:Name="btnDeploy" Grid.Column="2" Style="{StaticResource SoftBlueBtn}" Height="34" Content="⇄ 部署 / 更新"/>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- Row 1: SMB Full-Disk Share Status -->
+            <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" Margin="0,0,0,7" ClipToBounds="True">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="3"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="12,9,10,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="✦" Foreground="#3B82F6" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="本机 SMB 整盘共享" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock x:Name="txtSmbState" Grid.Column="1" Text="未开启" FontSize="11.5" Foreground="#D97706" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                  <Button x:Name="btnEnableSmb" Grid.Column="2" Style="{StaticResource MiniPillBtn}" Content="开启共享"/>
+                </Grid>
+                <Border Grid.Row="1" Background="#F1F5F9">
+                  <Border x:Name="barSmb" Background="#22C55E" HorizontalAlignment="Left" Width="0"/>
+                </Border>
+              </Grid>
+            </Border>
+
+            <!-- Row 2: Bidirectional SMB High-Speed Mount -->
+            <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" Margin="0,0,0,7" ClipToBounds="True">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="3"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="12,9,10,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="✦" Foreground="#10B981" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="双向 SMB 极速挂盘" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock x:Name="txtMountHint" Grid.Column="1" Text="真实容量 · 免代理" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                  <Button x:Name="btnMountSmb" Grid.Column="2" Style="{StaticResource SoftBlueBtn}" Padding="10,3.5" FontSize="11.5" Content="立即挂盘"/>
+                </Grid>
+                <Border Grid.Row="1" Background="#F1F5F9">
+                  <Border x:Name="barMount" Background="#22C55E" HorizontalAlignment="Left" Width="396"/>
+                </Border>
+              </Grid>
+            </Border>
+
+            <!-- Row 3: Seamless Bidirectional Clipboard -->
+            <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" Margin="0,0,0,7" ClipToBounds="True">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="3"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="12,9,10,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="✦" Foreground="#6366F1" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="无缝双向剪贴板" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock x:Name="txtPeerSummary" Grid.Column="1" Text="未配对" FontSize="11.5" Foreground="#059669" VerticalAlignment="Center" Margin="0,0,10,0" MaxWidth="145" TextTrimming="CharacterEllipsis"/>
+                  <CheckBox x:Name="chkClip" Grid.Column="2" Style="{StaticResource PillToggle}" VerticalAlignment="Center"/>
+                </Grid>
+                <Border Grid.Row="1" Background="#F1F5F9">
+                  <Border x:Name="barClip" Background="#22C55E" HorizontalAlignment="Left" Width="396"/>
+                </Border>
+              </Grid>
+            </Border>
+
+            <!-- Row 4: Sync & Update Controls -->
+            <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" ClipToBounds="True">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="3"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="12,9,10,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="✦" Foreground="#0EA5E9" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="txtVerRow" Text="版本热更新同步" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <Button x:Name="btnPushAll" Grid.Column="1" Style="{StaticResource MiniPillBtn}" Content="群推更新" Margin="0,0,6,0"/>
+                  <Button x:Name="btnCopyBoot" Grid.Column="2" Style="{StaticResource MiniPillBtn}" Content="复制安装命令"/>
+                </Grid>
+                <Border Grid.Row="1" Background="#F1F5F9">
+                  <Border Background="#3B82F6" HorizontalAlignment="Left" Width="396"/>
+                </Border>
+              </Grid>
+            </Border>
+          </StackPanel>
+
+          <!-- TAB 2: 磁盘 (Real Disk Capacity Progress Bars + Fallback WebDAV Mount) -->
+          <ScrollViewer x:Name="viewDisk" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <TextBlock Text="本机硬盘空间与 SMB 共享状态" FontSize="12" FontWeight="Bold" Foreground="#475569" Margin="2,0,0,8"/>
+              <StackPanel x:Name="diskListPanel"/>
+              <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,6,0,0">
+                <StackPanel>
+                  <TextBlock Text="远程挂载操作（纯后台执行，不在桌面生成任何脚本）" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,8"/>
+                  <WrapPanel>
+                    <Button x:Name="btnDiskMountSmb" Style="{StaticResource SoftBlueBtn}" Content="双向 SMB 极速挂盘" Margin="0,0,8,6"/>
+                    <Button x:Name="btnDiskEnableSmb" Style="{StaticResource MiniPillBtn}" Padding="10,6" Content="刷新本机 SMB 共享" Margin="0,0,8,6"/>
+                    <Button x:Name="btnDiskWebDav" Style="{StaticResource MiniPillBtn}" Padding="10,6" Content="备用 WebDAV 挂 Y 盘" Margin="0,0,0,6"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- TAB 3: 设置 (Clean Rounded Settings Card) -->
+          <ScrollViewer x:Name="viewCfg" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,8">
+                <StackPanel>
+                  <TextBlock Text="本机连接串（复制给其他电脑手动配对）" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,6"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="6"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="txtConn" Grid.Column="0" IsReadOnly="True" Style="{StaticResource RoundedTextBox}" FontFamily="Consolas" FontSize="11" Background="#F8FAFC"/>
+                    <Button x:Name="btnCopyConn" Grid.Column="2" Style="{StaticResource SoftBlueBtn}" Padding="10,5" Content="复制"/>
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,8">
+                <StackPanel>
+                  <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="1.5*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="0.7*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="1*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                      <TextBlock Text="设备名" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                      <TextBox x:Name="txtName" Style="{StaticResource RoundedTextBox}" Height="30"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                      <TextBlock Text="端口" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                      <TextBox x:Name="txtPort" Style="{StaticResource RoundedTextBox}" FontFamily="Consolas" Height="30"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="4">
+                      <TextBlock Text="监听网卡" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                      <TextBox x:Name="txtBind" Style="{StaticResource RoundedTextBox}" FontFamily="Consolas" Height="30"/>
+                    </StackPanel>
+                  </Grid>
+
+                  <CheckBox x:Name="chkWrite" Content="允许远程在线编辑与保存文件" Margin="0,3" Foreground="#334155" FontSize="12"/>
+                  <CheckBox x:Name="chkTerm" Content="允许远程终端访问（Remote-SSH 风格）" Margin="0,3" Foreground="#334155" FontSize="12"/>
+                  <CheckBox x:Name="chkDrives" Content="允许浏览全部本地盘符" Margin="0,3" Foreground="#334155" FontSize="12"/>
+                  <CheckBox x:Name="chkDav" Content="开启 WebDAV 备用服务" Margin="0,3" Foreground="#334155" FontSize="12"/>
+
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                    <Button x:Name="btnRegen" Style="{StaticResource MiniPillBtn}" Padding="10,6" Content="重置密钥" Margin="0,0,8,0"/>
+                    <Button x:Name="btnSaveCfg" Style="{StaticResource SoftBlueBtn}" Content="保存配置并生效"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- TAB 4: 日志 -->
+          <Grid x:Name="viewLog" Grid.Row="1" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="12" Padding="10">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="logListPanel"/>
+              </ScrollViewer>
+            </Border>
+            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+              <Button x:Name="btnOpenWebPanel" Style="{StaticResource MiniPillBtn}" Padding="10,5" Content="节点网页后台" Margin="0,0,8,0"/>
+              <Button x:Name="btnRestartNode" Style="{StaticResource MiniPillBtn}" Padding="10,5" Content="重启节点引擎"/>
+            </StackPanel>
+          </Grid>
+        </Grid>
+
+        <!-- BOTTOM FOOTER BAR (Exact Image 2 Style: Auto-Start Toggle + Open Main Console Pill + Power Icon) -->
+        <Border Grid.Row="2" Background="White" CornerRadius="0,0,18,18" Padding="14,10" BorderBrush="#ECEFF4" BorderThickness="0,1,0,0">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="⚡ 开机静默自启" FontSize="12" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <CheckBox x:Name="chkAuto" Style="{StaticResource PillToggle}" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <Button x:Name="btnOpenConsole" Grid.Column="1" Cursor="Hand" Margin="0,0,8,0">
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <Border x:Name="bd" Background="White" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="12" Padding="14,6">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="↗" Foreground="#2563EB" FontWeight="Bold" FontSize="12.5" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                      <TextBlock Text="打开主控制台" Foreground="#0F172A" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="bd" Property="Background" Value="#F8FAFC"/>
+                      <Setter TargetName="bd" Property="BorderBrush" Value="#94A3B8"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Button.Template>
+            </Button>
+
+            <Button x:Name="btnPower" Grid.Column="2" Style="{StaticResource IconBtn}" Width="32" Height="32" ToolTip="退出并停止后台节点" FontSize="14" Content="⏻"/>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
+'@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$win = [Windows.Markup.XamlReader]::Load($reader)
+
+# Bind Controls
+$btnTabSync = $win.FindName('btnTabSync')
+$btnTabDisk = $win.FindName('btnTabDisk')
+$btnTabCfg  = $win.FindName('btnTabCfg')
+$btnTabLog  = $win.FindName('btnTabLog')
+$dotLive    = $win.FindName('dotLive')
+$dotSmb     = $win.FindName('dotSmb')
+$btnRefresh = $win.FindName('btnRefresh')
+$btnPin     = $win.FindName('btnPin')
+$btnClose   = $win.FindName('btnClose')
+
+$toastBanner = $win.FindName('toastBanner')
+$txtToast    = $win.FindName('txtToast')
+
+$viewSync = $win.FindName('viewSync')
+$viewDisk = $win.FindName('viewDisk')
+$viewCfg  = $win.FindName('viewCfg')
+$viewLog  = $win.FindName('viewLog')
+
+$txtHeroTitle   = $win.FindName('txtHeroTitle')
+$txtBadge       = $win.FindName('txtBadge')
+$txtTarget      = $win.FindName('txtTarget')
+$btnDeploy      = $win.FindName('btnDeploy')
+$txtSmbState    = $win.FindName('txtSmbState')
+$btnEnableSmb   = $win.FindName('btnEnableSmb')
+$barSmb         = $win.FindName('barSmb')
+$txtMountHint   = $win.FindName('txtMountHint')
+$btnMountSmb    = $win.FindName('btnMountSmb')
+$txtPeerSummary = $win.FindName('txtPeerSummary')
+$chkClip        = $win.FindName('chkClip')
+$barClip        = $win.FindName('barClip')
+$txtVerRow      = $win.FindName('txtVerRow')
+$btnPushAll     = $win.FindName('btnPushAll')
+$btnCopyBoot    = $win.FindName('btnCopyBoot')
+
+$diskListPanel   = $win.FindName('diskListPanel')
+$btnDiskMountSmb = $win.FindName('btnDiskMountSmb')
+$btnDiskEnableSmb = $win.FindName('btnDiskEnableSmb')
+$btnDiskWebDav   = $win.FindName('btnDiskWebDav')
+
+$txtConn    = $win.FindName('txtConn')
+$btnCopyConn = $win.FindName('btnCopyConn')
+$txtName    = $win.FindName('txtName')
+$txtPort    = $win.FindName('txtPort')
+$txtBind    = $win.FindName('txtBind')
+$chkWrite   = $win.FindName('chkWrite')
+$chkTerm    = $win.FindName('chkTerm')
+$chkDrives  = $win.FindName('chkDrives')
+$chkDav     = $win.FindName('chkDav')
+$btnRegen   = $win.FindName('btnRegen')
+$btnSaveCfg = $win.FindName('btnSaveCfg')
+
+$logListPanel    = $win.FindName('logListPanel')
+$btnOpenWebPanel = $win.FindName('btnOpenWebPanel')
+$btnRestartNode  = $win.FindName('btnRestartNode')
+
+$chkAuto        = $win.FindName('chkAuto')
+$btnOpenConsole = $win.FindName('btnOpenConsole')
+$btnPower       = $win.FindName('btnPower')
+
+$script:isPinned = $false
+$script:suppressToggleEvents = $false
+
+$bc = New-Object System.Windows.Media.BrushConverter
 
 function Show-Feedback([string]$msg, [bool]$isError = $false) {
-  $toastLbl.ForeColor = if ($isError) { $cRose } else { $cGreen }
-  $toastLbl.Text = $msg
-  $form.Refresh()
+  if (-not $msg) {
+    $toastBanner.Visibility = 'Collapsed'
+    return
+  }
+  $toastBanner.Visibility = 'Visible'
+  if ($isError) {
+    $toastBanner.Background = $bc.ConvertFrom('#FFF1F2')
+    $toastBanner.BorderBrush = $bc.ConvertFrom('#FECDD3')
+    $txtToast.Foreground = $bc.ConvertFrom('#E11D48')
+  } else {
+    $toastBanner.Background = $bc.ConvertFrom('#ECFDF5')
+    $toastBanner.BorderBrush = $bc.ConvertFrom('#A7F3D0')
+    $txtToast.Foreground = $bc.ConvertFrom('#047857')
+  }
+  $txtToast.Text = $msg
 }
 
-# =========================================================================
-# TAB 1 PANEL: One-Click Tailscale Deploy / Push Updates + Clipboard Sync
-# =========================================================================
-$panelDeploy = New-Object System.Windows.Forms.Panel
-$panelDeploy.Location = New-Object System.Drawing.Point(14, 130)
-$panelDeploy.Size = New-Object System.Drawing.Size(408, 434)
-$panelDeploy.BackColor = $cBg
-$form.Controls.Add($panelDeploy)
+function Select-Tab([string]$tab) {
+  $viewSync.Visibility = if ($tab -eq 'sync') { 'Visible' } else { 'Collapsed' }
+  $viewDisk.Visibility = if ($tab -eq 'disk') { 'Visible' } else { 'Collapsed' }
+  $viewCfg.Visibility  = if ($tab -eq 'cfg')  { 'Visible' } else { 'Collapsed' }
+  $viewLog.Visibility  = if ($tab -eq 'log')  { 'Visible' } else { 'Collapsed' }
 
-# Card 1A: One-Click Deploy / Push Update to Target Tailscale PC
-$cardDeploy = New-Object System.Windows.Forms.Panel
-$cardDeploy.Location = New-Object System.Drawing.Point(0, 0)
-$cardDeploy.Size = New-Object System.Drawing.Size(408, 224)
-$cardDeploy.BackColor = $cCard
-$panelDeploy.Controls.Add($cardDeploy)
-
-$lblDepTitle = New-Object System.Windows.Forms.Label
-$lblDepTitle.Text = '一键部署 / 推送更新到另一台电脑（装入 Documents）'
-$lblDepTitle.Font = $fontBold
-$lblDepTitle.ForeColor = $cInk
-$lblDepTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblDepTitle.Size = New-Object System.Drawing.Size(380, 20)
-$cardDeploy.Controls.Add($lblDepTitle)
-
-$lblDepSub = New-Object System.Windows.Forms.Label
-$lblDepSub.Text = '目标 Tailscale IP 或主机名（如 harness 或 100.x.y.z）：'
-$lblDepSub.Font = $fontSmall
-$lblDepSub.ForeColor = $cMuted
-$lblDepSub.Location = New-Object System.Drawing.Point(14, 32)
-$lblDepSub.Size = New-Object System.Drawing.Size(380, 18)
-$cardDeploy.Controls.Add($lblDepSub)
-
-$txtTarget = New-Object System.Windows.Forms.TextBox
-$txtTarget.Font = $fontMono
-$txtTarget.Location = New-Object System.Drawing.Point(14, 54)
-$txtTarget.Size = New-Object System.Drawing.Size(380, 24)
-$cardDeploy.Controls.Add($txtTarget)
-
-$chkMountPeer = New-Object System.Windows.Forms.CheckBox
-$chkMountPeer.Text = '部署后自动双向 SMB 极速挂盘（真实容量 + 免代理）'
-$chkMountPeer.ForeColor = $cSub
-$chkMountPeer.Checked = $true
-$chkMountPeer.Location = New-Object System.Drawing.Point(14, 84)
-$chkMountPeer.Size = New-Object System.Drawing.Size(380, 20)
-$cardDeploy.Controls.Add($chkMountPeer)
-
-$btnDeployOne = New-Object System.Windows.Forms.Button
-$btnDeployOne.Text = '一键部署 / 推送更新并建立连接'
-$btnDeployOne.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnDeployOne.FlatAppearance.BorderSize = 0
-$btnDeployOne.BackColor = $cBlue
-$btnDeployOne.ForeColor = [System.Drawing.Color]::White
-$btnDeployOne.Font = $fontBold
-$btnDeployOne.Location = New-Object System.Drawing.Point(14, 110)
-$btnDeployOne.Size = New-Object System.Drawing.Size(380, 34)
-$btnDeployOne.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnDeployOne.Add_Click({
-  $target = $txtTarget.Text.Trim()
-  if (-not $target) {
-    Show-Feedback '请先输入目标电脑的 Tailscale 地址（例如 harness 或 100.x.y.z）' $true
-    return
-  }
-  $btnDeployOne.Enabled = $false
-  $btnDeployOne.Text = '正在探测并部署 / 推送更新...'
-  Show-Feedback "正在连接 $target 并推送最新节点程序..."
-  $body = @{ target = $target }
-  if ($chkMountPeer.Checked) { $body.mountDrive = 'Y' }
-  $res = Invoke-PanelApi -Path '/panel-api/deploy-target' -Method 'POST' -Body $body -TimeoutSec 65
-  $btnDeployOne.Enabled = $true
-  $btnDeployOne.Text = '一键部署 / 推送更新并建立连接'
-
-  if (-not $res) {
-    Show-Feedback '调用本机部署接口超时或失败，请确认本机节点运行正常' $true
-    return
-  }
-  if ($res.mode -eq 'push-update' -or $res.mode -eq 'ssh-install') {
-    $lblDeployHint.ForeColor = $cGreen
-    $lblDeployHint.Text = "✓ $($res.message)"
-    Show-Feedback "✓ $($res.message)"
-    if ($chkMountPeer.Checked) {
-      $mSmb = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ host = $res.host; mutual = $true; autoEnablePeer = $true } -TimeoutSec 60
-      if ($mSmb -and $mSmb.ok) {
-        Show-Feedback "✓ $($mSmb.message)"
-      }
+  $tabs = @{ sync = $btnTabSync; disk = $btnTabDisk; cfg = $btnTabCfg; log = $btnTabLog }
+  foreach ($k in $tabs.Keys) {
+    $b = $tabs[$k]
+    if ($k -eq $tab) {
+      $b.Background = $bc.ConvertFrom('#FFFFFF')
+      $b.Foreground = $bc.ConvertFrom('#2563EB')
+    } else {
+      $b.Background = [System.Windows.Media.Brushes]::Transparent
+      $b.Foreground = $bc.ConvertFrom('#475569')
     }
-    Refresh-PanelData
-  } elseif ($res.mode -eq 'bootstrap-needed') {
-    if ($res.oneLineCmd) {
-      [System.Windows.Forms.Clipboard]::SetText([string]$res.oneLineCmd)
-    }
-    $lblDeployHint.ForeColor = $cBlue
-    $lblDeployHint.Text = "首次部署命令已自动复制！在对方 PowerShell 粘贴运行一次（或双击桌面脚本）即装入 Documents 并自动回连，以后更新一键直推。"
-    Show-Feedback "✓ 已复制首次部署命令并生成桌面脚本！"
-    if ($res.batPath -and (Test-Path $res.batPath)) {
-      Start-Process explorer.exe -ArgumentList "/select,`"$($res.batPath)`""
-    }
-  } else {
-    Show-Feedback ($res.error -or '部署失败，请检查 Tailscale 连通性') $true
-  }
-})
-$cardDeploy.Controls.Add($btnDeployOne)
-
-$btnPushAll = New-Object System.Windows.Forms.Button
-$btnPushAll.Text = '推送更新到全部已配对电脑'
-$btnPushAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnPushAll.FlatAppearance.BorderSize = 0
-$btnPushAll.BackColor = $cDark
-$btnPushAll.ForeColor = [System.Drawing.Color]::White
-$btnPushAll.Font = $fontBold
-$btnPushAll.Location = New-Object System.Drawing.Point(14, 150)
-$btnPushAll.Size = New-Object System.Drawing.Size(210, 30)
-$btnPushAll.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnPushAll.Add_Click({
-  $btnPushAll.Enabled = $false
-  Show-Feedback '正在向全部已配对电脑推送最新代码并静默重启...'
-  $res = Invoke-PanelApi -Path '/panel-api/push-all-updates' -Method 'POST' -Body @{} -TimeoutSec 35
-  $btnPushAll.Enabled = $true
-  if ($res -and $res.ok) {
-    $lblDeployHint.ForeColor = $cGreen
-    $lblDeployHint.Text = "✓ $($res.message)"
-    Show-Feedback "✓ $($res.message)"
-    Refresh-PanelData
-  } else {
-    Show-Feedback '暂无可直推的在线已配对电脑，请先填入地址部署一次' $true
-  }
-})
-$cardDeploy.Controls.Add($btnPushAll)
-
-$btnCopyBoot = New-Object System.Windows.Forms.Button
-$btnCopyBoot.Text = '复制首次安装命令'
-$btnCopyBoot.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnCopyBoot.FlatAppearance.BorderColor = $cBorder
-$btnCopyBoot.BackColor = $cCard
-$btnCopyBoot.ForeColor = $cSub
-$btnCopyBoot.Location = New-Object System.Drawing.Point(232, 150)
-$btnCopyBoot.Size = New-Object System.Drawing.Size(162, 30)
-$btnCopyBoot.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnCopyBoot.Add_Click({
-  $qs = if ($chkMountPeer.Checked) { '?mountDrive=Y' } else { '' }
-  $res = Invoke-PanelApi -Path "/panel-api/bootstrap-command$qs" -Method 'GET'
-  if ($res -and $res.oneLineCmd) {
-    [System.Windows.Forms.Clipboard]::SetText([string]$res.oneLineCmd)
-    Show-Feedback '✓ 已复制一行 PowerShell 部署命令，去另一台电脑粘贴运行即可自动安装到 Documents 并配对！'
-  } else {
-    Show-Feedback '获取安装命令失败' $true
-  }
-})
-$cardDeploy.Controls.Add($btnCopyBoot)
-
-$lblDeployHint = New-Object System.Windows.Forms.Label
-$lblDeployHint.Text = '支持直推秒级更新（已装节点）、SSH 全自动部署，以及新电脑一行命令自动装入 Documents 并回连。'
-$lblDeployHint.Font = $fontSmall
-$lblDeployHint.ForeColor = $cMuted
-$lblDeployHint.Location = New-Object System.Drawing.Point(14, 186)
-$lblDeployHint.Size = New-Object System.Drawing.Size(380, 32)
-$cardDeploy.Controls.Add($lblDeployHint)
-
-# Card 1B: Paired Computers, Seamless Clipboard & Pull Update (on child PC)
-$cardClip = New-Object System.Windows.Forms.Panel
-$cardClip.Location = New-Object System.Drawing.Point(0, 234)
-$cardClip.Size = New-Object System.Drawing.Size(408, 196)
-$cardClip.BackColor = $cCard
-$panelDeploy.Controls.Add($cardClip)
-
-$lblClipTitle = New-Object System.Windows.Forms.Label
-$lblClipTitle.UseMnemonic = $false
-$lblClipTitle.Text = '已配对电脑 & 无缝剪贴板同步（Ctrl+C / 截图互通）'
-$lblClipTitle.Font = $fontBold
-$lblClipTitle.ForeColor = $cInk
-$lblClipTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblClipTitle.Size = New-Object System.Drawing.Size(380, 20)
-$cardClip.Controls.Add($lblClipTitle)
-
-$chkClip = New-Object System.Windows.Forms.CheckBox
-$chkClip.Text = '开启无缝双向剪贴板同步（文字与截图自动推送到配对电脑）'
-$chkClip.ForeColor = $cSub
-$chkClip.Location = New-Object System.Drawing.Point(14, 34)
-$chkClip.Size = New-Object System.Drawing.Size(380, 22)
-$chkClip.Add_Click({
-  $null = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{ clipboardSync = $chkClip.Checked }
-  Show-Feedback $(if ($chkClip.Checked) { '✓ 已开启无缝双向剪贴板同步' } else { '已暂停剪贴板自动同步' })
-})
-$cardClip.Controls.Add($chkClip)
-
-$lblPeerStatus = New-Object System.Windows.Forms.Label
-$lblPeerStatus.Text = '当前未配对其他电脑（使用上方一键部署，或在下方手动粘贴连接串）'
-$lblPeerStatus.Font = $fontSmall
-$lblPeerStatus.ForeColor = $cMuted
-$lblPeerStatus.Location = New-Object System.Drawing.Point(14, 60)
-$lblPeerStatus.Size = New-Object System.Drawing.Size(380, 34)
-$cardClip.Controls.Add($lblPeerStatus)
-
-$txtPeer = New-Object System.Windows.Forms.TextBox
-$txtPeer.Font = $fontMono
-$txtPeer.Location = New-Object System.Drawing.Point(14, 100)
-$txtPeer.Size = New-Object System.Drawing.Size(280, 24)
-$cardClip.Controls.Add($txtPeer)
-
-$btnPair = New-Object System.Windows.Forms.Button
-$btnPair.Text = '手动配对'
-$btnPair.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnPair.FlatAppearance.BorderSize = 0
-$btnPair.BackColor = $cGreen
-$btnPair.ForeColor = [System.Drawing.Color]::White
-$btnPair.Font = $fontBold
-$btnPair.Location = New-Object System.Drawing.Point(302, 98)
-$btnPair.Size = New-Object System.Drawing.Size(92, 28)
-$btnPair.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnPair.Add_Click({
-  $raw = $txtPeer.Text.Trim()
-  if (-not $raw -or -not $raw.Contains('|')) {
-    Show-Feedback '手动配对格式：名称@IP:端口|密钥' $true
-    return
-  }
-  $parts = $raw.Split('|', 2)
-  $left = $parts[0].Trim()
-  $tok = $parts[1].Trim()
-  $pName = ''
-  $hp = $left
-  if ($left.Contains('@')) {
-    $at = $left.Split('@', 2)
-    $pName = $at[0].Trim()
-    $hp = $at[1].Trim()
-  }
-  $pHost = $hp
-  $pPort = 3848
-  if ($hp.Contains(':')) {
-    $c = $hp.LastIndexOf(':')
-    $pHost = $hp.Substring(0, $c).Trim()
-    $pPort = [int]($hp.Substring($c + 1).Trim())
-  }
-  Show-Feedback '正在连接对端并建立双向同步...'
-  $res = Invoke-PanelApi -Path '/panel-api/peers' -Method 'POST' -Body @{
-    name = $pName
-    host = $pHost
-    port = $pPort
-    token = $tok
-    mutual = $true
-  }
-  if ($res -and $res.ok) {
-    $txtPeer.Text = ''
-    Refresh-PanelData
-    Show-Feedback "✓ 已与 $pHost 建立双向无缝同步！"
-  } else {
-    Show-Feedback '配对失败：请确认对方节点已运行且 Tailscale 连通' $true
-  }
-})
-$cardClip.Controls.Add($btnPair)
-
-$btnMountPeerNow = New-Object System.Windows.Forms.Button
-$btnMountPeerNow.Text = '双向 SMB 极速挂盘（推荐）'
-$btnMountPeerNow.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnMountPeerNow.FlatAppearance.BorderSize = 0
-$btnMountPeerNow.BackColor = $cGreen
-$btnMountPeerNow.ForeColor = [System.Drawing.Color]::White
-$btnMountPeerNow.Font = $fontBold
-$btnMountPeerNow.Location = New-Object System.Drawing.Point(14, 140)
-$btnMountPeerNow.Size = New-Object System.Drawing.Size(188, 32)
-$btnMountPeerNow.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnMountPeerNow.Add_Click({
-  $btnMountPeerNow.Enabled = $false
-  Show-Feedback '正在通过 SMB 3.1.1 双向挂载对端全部硬盘（真实容量）...'
-  $r = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ mutual = $true; autoEnablePeer = $true } -TimeoutSec 90
-  $btnMountPeerNow.Enabled = $true
-  if ($r -and $r.ok) {
-    Show-Feedback "✓ $($r.message)"
-    Start-Process explorer.exe 'shell:MyComputerFolder'
-  } else {
-    $msg = if ($r -and $r.error) { [string]$r.error } else { 'SMB 挂载未完成：请确认两边均已开启本机 SMB 共享（点右侧按钮）' }
-    Show-Feedback $msg $true
-  }
-})
-$cardClip.Controls.Add($btnMountPeerNow)
-
-$btnEnableSmbQuick = New-Object System.Windows.Forms.Button
-$btnEnableSmbQuick.Text = '开启本机 SMB 整盘共享'
-$btnEnableSmbQuick.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnEnableSmbQuick.FlatAppearance.BorderColor = $cBorder
-$btnEnableSmbQuick.BackColor = $cDark
-$btnEnableSmbQuick.ForeColor = [System.Drawing.Color]::White
-$btnEnableSmbQuick.Font = $fontBold
-$btnEnableSmbQuick.Location = New-Object System.Drawing.Point(210, 140)
-$btnEnableSmbQuick.Size = New-Object System.Drawing.Size(184, 32)
-$btnEnableSmbQuick.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnEnableSmbQuick.Add_Click({
-  $btnEnableSmbQuick.Enabled = $false
-  Show-Feedback '正在申请管理员授权开启本机 SMB 极速整盘共享（仅需一次）...'
-  $r = Invoke-PanelApi -Path '/panel-api/smb-enable' -Method 'POST' -Body @{} -TimeoutSec 95
-  $btnEnableSmbQuick.Enabled = $true
-  if ($r -and $r.ok) {
-    Refresh-PanelData
-    Show-Feedback "✓ $($r.message)"
-  } else {
-    $msg = if ($r -and $r.error) { [string]$r.error } else { '开启 SMB 共享失败或取消了管理员授权' }
-    Show-Feedback $msg $true
-  }
-})
-$cardClip.Controls.Add($btnEnableSmbQuick)
-
-$btnPullMaster = New-Object System.Windows.Forms.Button
-$btnPullMaster.Text = '从主电脑同步最新版'
-$btnPullMaster.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnPullMaster.FlatAppearance.BorderColor = $cBorder
-$btnPullMaster.BackColor = $cBlueSoft
-$btnPullMaster.ForeColor = $cBlue
-$btnPullMaster.Font = $fontBold
-$btnPullMaster.Location = New-Object System.Drawing.Point(210, 140)
-$btnPullMaster.Size = New-Object System.Drawing.Size(184, 32)
-$btnPullMaster.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnPullMaster.Visible = $false
-$btnPullMaster.Add_Click({
-  Show-Feedback '正在检查主电脑版本并同步更新...'
-  $r = Invoke-PanelApi -Path '/panel-api/pull-update' -Method 'POST' -Body @{} -TimeoutSec 25
-  if ($r -and $r.updated) {
-    Show-Feedback "✓ $($r.message)"
-  } elseif ($r -and $r.checked) {
-    Show-Feedback "✓ 当前已是最新版 ($($r.version))，无需更新"
-  } else {
-    Show-Feedback ($r.reason -or '连接主电脑检查更新失败') $true
-  }
-})
-$cardClip.Controls.Add($btnPullMaster)
-
-# =========================================================================
-# TAB 2 PANEL: Local Connection String, Node Params, WebDAV Y: Drive
-# =========================================================================
-$panelConfig = New-Object System.Windows.Forms.Panel
-$panelConfig.Location = New-Object System.Drawing.Point(14, 130)
-$panelConfig.Size = New-Object System.Drawing.Size(408, 434)
-$panelConfig.BackColor = $cBg
-$panelConfig.Visible = $false
-$form.Controls.Add($panelConfig)
-
-# Card 2A: One-Click Connection String
-$cardConn = New-Object System.Windows.Forms.Panel
-$cardConn.Location = New-Object System.Drawing.Point(0, 0)
-$cardConn.Size = New-Object System.Drawing.Size(408, 118)
-$cardConn.BackColor = $cCard
-$panelConfig.Controls.Add($cardConn)
-
-$lblConnTitle = New-Object System.Windows.Forms.Label
-$lblConnTitle.Text = '本机一键连接串（粘贴到主前端或其他电脑）'
-$lblConnTitle.Font = $fontBold
-$lblConnTitle.ForeColor = $cInk
-$lblConnTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblConnTitle.Size = New-Object System.Drawing.Size(380, 20)
-$cardConn.Controls.Add($lblConnTitle)
-
-$txtConn = New-Object System.Windows.Forms.TextBox
-$txtConn.ReadOnly = $true
-$txtConn.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
-$txtConn.BackColor = $cDark
-$txtConn.ForeColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-$txtConn.Font = $fontMono
-$txtConn.Location = New-Object System.Drawing.Point(14, 35)
-$txtConn.Size = New-Object System.Drawing.Size(380, 24)
-$cardConn.Controls.Add($txtConn)
-
-$btnCopyConn = New-Object System.Windows.Forms.Button
-$btnCopyConn.Text = '复制连接串'
-$btnCopyConn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnCopyConn.FlatAppearance.BorderSize = 0
-$btnCopyConn.BackColor = $cBlue
-$btnCopyConn.ForeColor = [System.Drawing.Color]::White
-$btnCopyConn.Font = $fontBold
-$btnCopyConn.Location = New-Object System.Drawing.Point(14, 70)
-$btnCopyConn.Size = New-Object System.Drawing.Size(270, 34)
-$btnCopyConn.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnCopyConn.Add_Click({
-  if ($txtConn.Text) {
-    [System.Windows.Forms.Clipboard]::SetText($txtConn.Text)
-    Show-Feedback '✓ 已复制本机连接串'
-  }
-})
-$cardConn.Controls.Add($btnCopyConn)
-
-$btnRegen = New-Object System.Windows.Forms.Button
-$btnRegen.Text = '重置密钥'
-$btnRegen.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnRegen.FlatAppearance.BorderColor = $cBorder
-$btnRegen.BackColor = $cCard
-$btnRegen.ForeColor = $cSub
-$btnRegen.Location = New-Object System.Drawing.Point(292, 70)
-$btnRegen.Size = New-Object System.Drawing.Size(102, 34)
-$btnRegen.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnRegen.Add_Click({
-  $r = Invoke-PanelApi -Path '/panel-api/regenerate-token' -Method 'POST'
-  if ($r -and $r.ok) {
-    Refresh-PanelData
-    Show-Feedback '✓ 已生成新的访问密钥 Token'
-  }
-})
-$cardConn.Controls.Add($btnRegen)
-
-# Card 2B: Node Parameters, WebDAV Y-Drive & Auto-Start
-$cardCfg = New-Object System.Windows.Forms.Panel
-$cardCfg.Location = New-Object System.Drawing.Point(0, 128)
-$cardCfg.Size = New-Object System.Drawing.Size(408, 296)
-$cardCfg.BackColor = $cCard
-$panelConfig.Controls.Add($cardCfg)
-
-$lblCfgTitle = New-Object System.Windows.Forms.Label
-$lblCfgTitle.Text = '节点参数、WebDAV 盘符与权限控制'
-$lblCfgTitle.Font = $fontBold
-$lblCfgTitle.ForeColor = $cInk
-$lblCfgTitle.Location = New-Object System.Drawing.Point(14, 10)
-$lblCfgTitle.Size = New-Object System.Drawing.Size(280, 20)
-$cardCfg.Controls.Add($lblCfgTitle)
-
-$lblName = New-Object System.Windows.Forms.Label
-$lblName.Text = '设备名称'
-$lblName.Font = $fontSmall
-$lblName.ForeColor = $cMuted
-$lblName.Location = New-Object System.Drawing.Point(14, 34)
-$lblName.Size = New-Object System.Drawing.Size(170, 16)
-$cardCfg.Controls.Add($lblName)
-
-$txtName = New-Object System.Windows.Forms.TextBox
-$txtName.Location = New-Object System.Drawing.Point(14, 52)
-$txtName.Size = New-Object System.Drawing.Size(188, 24)
-$cardCfg.Controls.Add($txtName)
-
-$lblPort = New-Object System.Windows.Forms.Label
-$lblPort.Text = '端口'
-$lblPort.Font = $fontSmall
-$lblPort.ForeColor = $cMuted
-$lblPort.Location = New-Object System.Drawing.Point(212, 34)
-$lblPort.Size = New-Object System.Drawing.Size(75, 16)
-$cardCfg.Controls.Add($lblPort)
-
-$txtPort = New-Object System.Windows.Forms.TextBox
-$txtPort.Font = $fontMono
-$txtPort.Location = New-Object System.Drawing.Point(212, 52)
-$txtPort.Size = New-Object System.Drawing.Size(75, 24)
-$cardCfg.Controls.Add($txtPort)
-
-$lblBind = New-Object System.Windows.Forms.Label
-$lblBind.Text = '监听网卡'
-$lblBind.Font = $fontSmall
-$lblBind.ForeColor = $cMuted
-$lblBind.Location = New-Object System.Drawing.Point(297, 34)
-$lblBind.Size = New-Object System.Drawing.Size(97, 16)
-$cardCfg.Controls.Add($lblBind)
-
-$txtBind = New-Object System.Windows.Forms.TextBox
-$txtBind.Font = $fontMono
-$txtBind.Location = New-Object System.Drawing.Point(297, 52)
-$txtBind.Size = New-Object System.Drawing.Size(97, 24)
-$cardCfg.Controls.Add($txtBind)
-
-$chkWrite = New-Object System.Windows.Forms.CheckBox
-$chkWrite.Text = '允许远程在线编辑与保存文件'
-$chkWrite.ForeColor = $cSub
-$chkWrite.Location = New-Object System.Drawing.Point(14, 86)
-$chkWrite.Size = New-Object System.Drawing.Size(380, 22)
-$cardCfg.Controls.Add($chkWrite)
-
-$chkTerm = New-Object System.Windows.Forms.CheckBox
-$chkTerm.Text = '允许远程终端访问（像 Remote-SSH 一样执行命令）'
-$chkTerm.ForeColor = $cSub
-$chkTerm.Location = New-Object System.Drawing.Point(14, 110)
-$chkTerm.Size = New-Object System.Drawing.Size(380, 22)
-$cardCfg.Controls.Add($chkTerm)
-
-$chkDrives = New-Object System.Windows.Forms.CheckBox
-$chkDrives.Text = '允许浏览全部本地盘符与桌面'
-$chkDrives.ForeColor = $cSub
-$chkDrives.Location = New-Object System.Drawing.Point(14, 134)
-$chkDrives.Size = New-Object System.Drawing.Size(380, 22)
-$cardCfg.Controls.Add($chkDrives)
-
-$chkDav = New-Object System.Windows.Forms.CheckBox
-$chkDav.Text = '开启 WebDAV 盘符服务（免 SMB 挂为资源管理器 Y 盘）'
-$chkDav.ForeColor = $cSub
-$chkDav.Location = New-Object System.Drawing.Point(14, 158)
-$chkDav.Size = New-Object System.Drawing.Size(380, 22)
-$cardCfg.Controls.Add($chkDav)
-
-$chkAuto = New-Object System.Windows.Forms.CheckBox
-$chkAuto.Text = 'Windows 开机后台静默自启（托盘常驻）'
-$chkAuto.ForeColor = $cSub
-$chkAuto.Location = New-Object System.Drawing.Point(14, 182)
-$chkAuto.Size = New-Object System.Drawing.Size(380, 22)
-$cardCfg.Controls.Add($chkAuto)
-
-$lblDirPath = New-Object System.Windows.Forms.Label
-$lblDirPath.Text = "节点目录：$agentDir"
-$lblDirPath.Font = $fontSmall
-$lblDirPath.ForeColor = $cMuted
-$lblDirPath.Location = New-Object System.Drawing.Point(14, 210)
-$lblDirPath.Size = New-Object System.Drawing.Size(380, 20)
-$cardCfg.Controls.Add($lblDirPath)
-
-$btnSave = New-Object System.Windows.Forms.Button
-$btnSave.Text = '保存配置并生效'
-$btnSave.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnSave.FlatAppearance.BorderSize = 0
-$btnSave.BackColor = $cBlue
-$btnSave.ForeColor = [System.Drawing.Color]::White
-$btnSave.Font = $fontBold
-$btnSave.Location = New-Object System.Drawing.Point(14, 240)
-$btnSave.Size = New-Object System.Drawing.Size(184, 34)
-$btnSave.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnSave.Add_Click({
-  $r1 = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{
-    nodeName = $txtName.Text.Trim()
-    port = [int]($txtPort.Text.Trim())
-    bindHost = $txtBind.Text.Trim()
-    allowWrite = $chkWrite.Checked
-    allowTerminal = $chkTerm.Checked
-    allowAllDrives = $chkDrives.Checked
-    webdavEnabled = $chkDav.Checked
-    clipboardSync = $chkClip.Checked
-  }
-  $null = Invoke-PanelApi -Path '/panel-api/autostart' -Method 'POST' -Body @{
-    enabled = $chkAuto.Checked
-  }
-  if ($r1 -and $r1.ok) {
-    Start-Sleep -Milliseconds 350
-    Refresh-PanelData
-    Show-Feedback '✓ 节点参数与 WebDAV / 自启配置已保存并生效'
-  } else {
-    Show-Feedback '保存失败，请检查端口是否被占用' $true
-  }
-})
-$cardCfg.Controls.Add($btnSave)
-
-$btnExportBat = New-Object System.Windows.Forms.Button
-$btnExportBat.Text = '生成「映射为Y盘.bat」'
-$btnExportBat.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnExportBat.FlatAppearance.BorderSize = 0
-$btnExportBat.BackColor = $cDark
-$btnExportBat.ForeColor = [System.Drawing.Color]::White
-$btnExportBat.Font = $fontBold
-$btnExportBat.Location = New-Object System.Drawing.Point(206, 240)
-$btnExportBat.Size = New-Object System.Drawing.Size(188, 34)
-$btnExportBat.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnExportBat.Add_Click({
-  $res = Invoke-PanelApi -Path '/panel-api/export-mount-bat' -Method 'POST' -Body @{ drive = 'Y' }
-  if ($res -and $res.ok -and $res.filePath) {
-    Show-Feedback '✓ 已生成到桌面，传给另一台电脑双击即可挂载为 Y: 盘！'
-    Start-Process explorer.exe -ArgumentList "/select,`"$($res.filePath)`""
-  } else {
-    Show-Feedback '生成挂载脚本失败，请确认节点正在运行' $true
-  }
-})
-$cardCfg.Controls.Add($btnExportBat)
-
-# Tab Switcher Logic
-function Select-Tab([string]$name) {
-  if ($name -eq 'deploy') {
-    $panelDeploy.Visible = $true
-    $panelConfig.Visible = $false
-    $btnTabDeploy.BackColor = $cCard
-    $btnTabDeploy.ForeColor = $cBlue
-    $btnTabConfig.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-    $btnTabConfig.ForeColor = $cSub
-  } else {
-    $panelDeploy.Visible = $false
-    $panelConfig.Visible = $true
-    $btnTabConfig.BackColor = $cCard
-    $btnTabConfig.ForeColor = $cBlue
-    $btnTabDeploy.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
-    $btnTabDeploy.ForeColor = $cSub
   }
 }
-$btnTabDeploy.Add_Click({ Select-Tab 'deploy' })
-$btnTabConfig.Add_Click({ Select-Tab 'config' })
-Select-Tab 'deploy'
 
-# --- Persistent Bottom Action Footer ---
-$btnWebLog = New-Object System.Windows.Forms.Button
-$btnWebLog.Text = '完整日志'
-$btnWebLog.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnWebLog.FlatAppearance.BorderColor = $cBorder
-$btnWebLog.BackColor = $cCard
-$btnWebLog.ForeColor = $cSub
-$btnWebLog.Location = New-Object System.Drawing.Point(14, 574)
-$btnWebLog.Size = New-Object System.Drawing.Size(124, 34)
-$btnWebLog.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnWebLog.Add_Click({
-  $p = Get-AgentPort
-  Start-Process "http://127.0.0.1:$p/panel"
+$btnTabSync.Add_Click({ Select-Tab 'sync' })
+$btnTabDisk.Add_Click({ Select-Tab 'disk'; Refresh-PanelData })
+$btnTabCfg.Add_Click({ Select-Tab 'cfg'; Refresh-PanelData })
+$btnTabLog.Add_Click({ Select-Tab 'log'; Refresh-PanelData })
+
+$btnRefresh.Add_Click({ Refresh-PanelData; Show-Feedback '✓ 已刷新节点实时状态' })
+$btnPin.Add_Click({
+  $script:isPinned = -not $script:isPinned
+  $btnPin.Background = if ($script:isPinned) { $bc.ConvertFrom('#DBEAFE') } else { [System.Windows.Media.Brushes]::Transparent }
+  $btnPin.Foreground = if ($script:isPinned) { $bc.ConvertFrom('#2563EB') } else { $bc.ConvertFrom('#64748B') }
 })
-$form.Controls.Add($btnWebLog)
-
-$btnRestart = New-Object System.Windows.Forms.Button
-$btnRestart.Text = '重启节点'
-$btnRestart.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnRestart.FlatAppearance.BorderColor = $cBorder
-$btnRestart.BackColor = $cCard
-$btnRestart.ForeColor = $cSub
-$btnRestart.Location = New-Object System.Drawing.Point(150, 574)
-$btnRestart.Size = New-Object System.Drawing.Size(124, 34)
-$btnRestart.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnRestart.Add_Click({
-  if ($script:nodeProc -and -not $script:nodeProc.HasExited) {
-    try { $script:nodeProc.Kill() } catch {}
-  }
-  $script:nodeProc = Start-AgentProcess
-  Start-Sleep -Milliseconds 700
-  Refresh-PanelData
-  Show-Feedback '✓ 远程节点后台进程已重启'
-})
-$form.Controls.Add($btnRestart)
-
-$btnQuit = New-Object System.Windows.Forms.Button
-$btnQuit.Text = '退出并停止'
-$btnQuit.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnQuit.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(253, 164, 175)
-$btnQuit.BackColor = [System.Drawing.Color]::FromArgb(255, 241, 242)
-$btnQuit.ForeColor = $cRose
-$btnQuit.Font = $fontBold
-$btnQuit.Location = New-Object System.Drawing.Point(286, 574)
-$btnQuit.Size = New-Object System.Drawing.Size(136, 34)
-$btnQuit.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnQuit.Add_Click({ Exit-TrayApp })
-$form.Controls.Add($btnQuit)
+$btnClose.Add_Click({ $win.Hide() })
 
 function Position-NearTray {
-  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-  $form.Location = New-Object System.Drawing.Point(($wa.Right - $form.Width - 12), ($wa.Bottom - $form.Height - 12))
+  $wa = [System.Windows.SystemParameters]::WorkArea
+  $win.Left = $wa.Right - $win.Width + 2
+  $win.Top  = $wa.Bottom - $win.Height + 2
+}
+
+function Build-DiskRow($letter, $freeGB, $totalGB, $freePct, $shared) {
+  $border = New-Object System.Windows.Controls.Border
+  $border.Background = [System.Windows.Media.Brushes]::White
+  $border.BorderBrush = $bc.ConvertFrom('#E9EDF2')
+  $border.BorderThickness = New-Object System.Windows.Thickness(1)
+  $border.CornerRadius = New-Object System.Windows.CornerRadius(10)
+  $border.Margin = New-Object System.Windows.Thickness(0,0,0,7)
+  $border.ClipToBounds = $true
+
+  $grid = New-Object System.Windows.Controls.Grid
+  $r1 = New-Object System.Windows.Controls.RowDefinition; $r1.Height = [System.Windows.GridLength]::Auto
+  $r2 = New-Object System.Windows.Controls.RowDefinition; $r2.Height = New-Object System.Windows.GridLength(3)
+  $grid.RowDefinitions.Add($r1); $grid.RowDefinitions.Add($r2)
+
+  $top = New-Object System.Windows.Controls.Grid
+  $top.Margin = New-Object System.Windows.Thickness(12,8,12,8)
+  $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+  $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = [System.Windows.GridLength]::Auto
+  $c3 = New-Object System.Windows.Controls.ColumnDefinition; $c3.Width = [System.Windows.GridLength]::Auto
+  $top.ColumnDefinitions.Add($c1); $top.ColumnDefinitions.Add($c2); $top.ColumnDefinitions.Add($c3)
+
+  $t1 = New-Object System.Windows.Controls.TextBlock
+  $t1.Text = "💾 本地磁盘 ($($letter):)"
+  $t1.FontSize = 12.5; $t1.FontWeight = 'SemiBold'; $t1.Foreground = $bc.ConvertFrom('#1E293B')
+  [System.Windows.Controls.Grid]::SetColumn($t1, 0)
+
+  $t2 = New-Object System.Windows.Controls.TextBlock
+  $t2.Text = "$freeGB GB 可用 / $totalGB GB"
+  $t2.FontSize = 11.5; $t2.Foreground = $bc.ConvertFrom('#64748B'); $t2.Margin = New-Object System.Windows.Thickness(0,0,10,0)
+  [System.Windows.Controls.Grid]::SetColumn($t2, 1)
+
+  $t3 = New-Object System.Windows.Controls.TextBlock
+  $t3.Text = if ($shared) { "SMB $freePct%" } else { "$freePct%" }
+  $t3.FontSize = 11.5; $t3.FontWeight = 'Bold'
+  $t3.Foreground = if ($freePct -lt 15) { $bc.ConvertFrom('#D97706') } else { $bc.ConvertFrom('#059669') }
+  [System.Windows.Controls.Grid]::SetColumn($t3, 2)
+
+  $top.Children.Add($t1) | Out-Null; $top.Children.Add($t2) | Out-Null; $top.Children.Add($t3) | Out-Null
+  [System.Windows.Controls.Grid]::SetRow($top, 0)
+
+  $track = New-Object System.Windows.Controls.Border
+  $track.Background = $bc.ConvertFrom('#F1F5F9')
+  $fill = New-Object System.Windows.Controls.Border
+  $fill.HorizontalAlignment = 'Left'
+  $fill.Width = [Math]::Max(8, [Math]::Round(396 * ($freePct / 100.0)))
+  $fill.Background = if ($freePct -lt 15) { $bc.ConvertFrom('#F59E0B') } else { $bc.ConvertFrom('#22C55E') }
+  $track.Child = $fill
+  [System.Windows.Controls.Grid]::SetRow($track, 1)
+
+  $grid.Children.Add($top) | Out-Null; $grid.Children.Add($track) | Out-Null
+  $border.Child = $grid
+  return $border
 }
 
 function Refresh-PanelData {
   $st = Invoke-PanelApi -Path '/panel-api/status' -Method 'GET'
-  if (-not $st) {
-    $statusLbl.Text = '● 正在连接本地节点引擎...'
-    $statusLbl.ForeColor = $cMuted
+  if (-not $st -or -not $st.config) {
+    $txtHeroTitle.Text = '正在连接本地节点引擎...'
+    $txtBadge.Text = '● 启动中'
+    $dotLive.Fill = $bc.ConvertFrom('#F59E0B')
     return
   }
+
   $c = $st.config
-  $verTag = if ($st.bundleVersion) { " · v$($st.bundleVersion)" } else { '' }
-  $statusLbl.Text = "● 运行中 · 端口 $($c.port)$verTag · PID #$($st.pid)"
-  $statusLbl.ForeColor = $cGreen
-  $notifyIcon.Text = "DeskCraft 协同节点 ($($c.nodeName):$($c.port))"
+  $dotLive.Fill = $bc.ConvertFrom('#22C55E')
 
   $primaryHost = $st.network.hostname
   if ($st.network.tailscale -and $st.network.tailscale.Count -gt 0) {
@@ -908,172 +838,324 @@ function Refresh-PanelData {
   } elseif ($st.network.lan -and $st.network.lan.Count -gt 0) {
     $primaryHost = $st.network.lan[0].ip
   }
+
+  $txtHeroTitle.Text = "$($c.nodeName) · $primaryHost"
+  $notifyIcon.Text = "拾境协同节点 ($($c.nodeName):$($c.port))"
   $txtConn.Text = "$($c.nodeName)@${primaryHost}:$($c.port)|$($c.token)"
 
-  $txtName.Text = $c.nodeName
+  $smbReady = ($st.smbStatus -and $st.smbStatus.ready)
+  if ($smbReady) {
+    $shStr = ($st.smbStatus.shares | ForEach-Object { "$($_.letter):" }) -join ' '
+    $txtBadge.Text = '◆ 在线 · SMB'
+    $dotSmb.Fill = $bc.ConvertFrom('#22C55E')
+    $txtSmbState.Text = "$shStr 已共享"
+    $txtSmbState.Foreground = $bc.ConvertFrom('#059669')
+    $btnEnableSmb.Content = '刷新共享'
+    $barSmb.Width = 396
+  } else {
+    $txtBadge.Text = "◆ 端口 $($c.port)"
+    $dotSmb.Fill = $bc.ConvertFrom('#CBD5E1')
+    $txtSmbState.Text = '未开启（建议开启）'
+    $txtSmbState.Foreground = $bc.ConvertFrom('#D97706')
+    $btnEnableSmb.Content = '一键开启'
+    $barSmb.Width = 48
+  }
+
+  $verStr = if ($st.bundleVersion) { "v$($st.bundleVersion)" } else { '已就绪' }
+  $txtVerRow.Text = "节点版本同步 ($verStr)"
+
+  $script:suppressToggleEvents = $true
+  $chkClip.IsChecked = [bool]$c.clipboardSync
+  $chkAuto.IsChecked = [bool]$st.autoStart
+  $txtName.Text = [string]$c.nodeName
   $txtPort.Text = [string]$c.port
-  $txtBind.Text = $c.bindHost
-  $chkWrite.Checked = [bool]$c.allowWrite
-  $chkTerm.Checked = [bool]$c.allowTerminal
-  $chkDrives.Checked = [bool]$c.allowAllDrives
-  $chkDav.Checked = if ($null -ne $c.webdavEnabled) { [bool]$c.webdavEnabled } else { $true }
-  $chkClip.Checked = [bool]$c.clipboardSync
-  $chkAuto.Checked = [bool]$st.autoStart
+  $txtBind.Text = [string]$c.bindHost
+  $chkWrite.IsChecked = [bool]$c.allowWrite
+  $chkTerm.IsChecked = [bool]$c.allowTerminal
+  $chkDrives.IsChecked = [bool]$c.allowAllDrives
+  $chkDav.IsChecked = if ($null -ne $c.webdavEnabled) { [bool]$c.webdavEnabled } else { $true }
+  $script:suppressToggleEvents = $false
+
+  $barClip.Width = if ($c.clipboardSync) { 396 } else { 0 }
 
   if ($c.peers -and $c.peers.Count -gt 0) {
-    $peerNames = ($c.peers | ForEach-Object { "$($_.name) ($($_.host))" }) -join '、'
-    $lastHint = if ($st.lastClipboard) { " · 剪贴板: $($st.lastClipboard.preview)" } else { '' }
-    $lblPeerStatus.ForeColor = $cGreen
-    $lblPeerStatus.Text = "✓ 已配对 ($($c.peers.Count))：$peerNames$lastHint"
-    if (-not $txtTarget.Text.Trim()) {
-      $txtTarget.Text = [string]$c.peers[0].host
+    $p0 = $c.peers[0]
+    $txtPeerSummary.Text = "已配对 $($p0.name) ($($p0.host))"
+    $txtPeerSummary.Foreground = $bc.ConvertFrom('#059669')
+    if (-not $txtTarget.Text.Trim()) { $txtTarget.Text = [string]$p0.host }
+  } else {
+    $txtPeerSummary.Text = '尚未配对电脑'
+    $txtPeerSummary.Foreground = $bc.ConvertFrom('#94A3B8')
+  }
+
+  # Render Disk Progress Rows
+  $diskListPanel.Children.Clear()
+  $sharedSet = @{}
+  if ($smbReady) { foreach ($s in $st.smbStatus.shares) { $sharedSet[$s.letter] = $true } }
+  foreach ($d in ($st.driveStats | ForEach-Object { $_ })) {
+    $row = Build-DiskRow $d.letter $d.freeGB $d.totalGB $d.freePct ($sharedSet.ContainsKey($d.letter))
+    $diskListPanel.Children.Add($row) | Out-Null
+  }
+
+  # Render Logs
+  $logListPanel.Children.Clear()
+  $logs = @($st.logs)
+  if ($logs.Count -eq 0) {
+    $empty = New-Object System.Windows.Controls.TextBlock
+    $empty.Text = '暂无访问与同步日志'
+    $empty.Foreground = $bc.ConvertFrom('#94A3B8'); $empty.FontSize = 12; $empty.Margin = New-Object System.Windows.Thickness(4,12,4,12)
+    $logListPanel.Children.Add($empty) | Out-Null
+  } else {
+    foreach ($l in ($logs | Select-Object -First 25)) {
+      $tb = New-Object System.Windows.Controls.TextBlock
+      $tb.Text = "[$($l.time)] $($l.method) $($l.route)  ($($l.clientIp))"
+      $tb.FontFamily = New-Object System.Windows.Media.FontFamily('Consolas')
+      $tb.FontSize = 11; $tb.Foreground = $bc.ConvertFrom('#334155')
+      $tb.Margin = New-Object System.Windows.Thickness(2,3,2,3)
+      $logListPanel.Children.Add($tb) | Out-Null
     }
-  } else {
-    $lblPeerStatus.ForeColor = $cMuted
-    $lblPeerStatus.Text = '尚未配对电脑：在上方输入目标 Tailscale 地址点一键部署即可自动配对'
-  }
-
-  if ($st.smbStatus -and $st.smbStatus.ready) {
-    $shStr = ($st.smbStatus.shares | ForEach-Object { $_.letter }) -join '/'
-    $btnEnableSmbQuick.Text = "✓ SMB 整盘已开 ($shStr)"
-    $btnEnableSmbQuick.BackColor = $cBlueSoft
-    $btnEnableSmbQuick.ForeColor = $cBlue
-  } else {
-    $btnEnableSmbQuick.Text = '开启本机 SMB 整盘共享'
-    $btnEnableSmbQuick.BackColor = $cDark
-    $btnEnableSmbQuick.ForeColor = [System.Drawing.Color]::White
-  }
-
-  if ($c.updateSource -and $c.updateSource.host) {
-    $btnPullMaster.Text = '从主电脑同步最新版'
-    $btnPullMaster.Visible = $true
-    $btnEnableSmbQuick.Visible = $false
-  } else {
-    $btnPullMaster.Visible = $false
-    $btnEnableSmbQuick.Visible = $true
   }
 }
 
+# Action Handlers
+function Invoke-EnableSmbAction {
+  $btnEnableSmb.IsEnabled = $false
+  Show-Feedback '请在弹出的管理员窗口点「是」开启本机 SMB 整盘共享（仅需一次）...'
+  $win.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+  $r = Invoke-PanelApi -Path '/panel-api/smb-enable' -Method 'POST' -Body @{} -TimeoutSec 95
+  $btnEnableSmb.IsEnabled = $true
+  if ($r -and $r.ok) {
+    Refresh-PanelData
+    Show-Feedback "✓ $($r.message)"
+  } else {
+    $msg = if ($r -and $r.error) { [string]$r.error } else { '开启 SMB 共享失败或取消了管理员授权' }
+    Show-Feedback $msg $true
+  }
+}
+
+function Invoke-MountSmbAction {
+  $btnMountSmb.IsEnabled = $false
+  Show-Feedback '正在通过 SMB 3.1.1 双向挂载对端全部硬盘（真实容量 · 免代理）...'
+  $win.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+  $r = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ mutual = $true; autoEnablePeer = $true } -TimeoutSec 95
+  $btnMountSmb.IsEnabled = $true
+  if ($r -and $r.ok) {
+    Show-Feedback "✓ $($r.message)"
+    Start-Process explorer.exe 'shell:MyComputerFolder'
+  } else {
+    $msg = if ($r -and $r.error) { [string]$r.error } else { 'SMB 挂载失败：请先确保目标电脑在线并开启 SMB 共享' }
+    Show-Feedback $msg $true
+  }
+}
+
+$btnEnableSmb.Add_Click({ Invoke-EnableSmbAction })
+$btnDiskEnableSmb.Add_Click({ Invoke-EnableSmbAction })
+$btnMountSmb.Add_Click({ Invoke-MountSmbAction })
+$btnDiskMountSmb.Add_Click({ Invoke-MountSmbAction })
+
+$btnDiskWebDav.Add_Click({
+  Show-Feedback '正在后台挂载 WebDAV 备用盘符 Y:\（不在桌面生成脚本）...'
+  $r = Invoke-PanelApi -Path '/panel-api/mount-peer' -Method 'POST' -Body @{ drive = 'Y'; runNow = $true } -TimeoutSec 20
+  if ($r -and $r.ok) { Show-Feedback "✓ $($r.message)" }
+  else { Show-Feedback $(if ($r -and $r.error) { $r.error } else { 'WebDAV 挂载失败' }) $true }
+})
+
+$btnDeploy.Add_Click({
+  $target = $txtTarget.Text.Trim()
+  if (-not $target) { Show-Feedback '请先填入目标电脑的 Tailscale IP 或主机名' $true; return }
+  $btnDeploy.IsEnabled = $false
+  $btnDeploy.Content = '部署中...'
+  Show-Feedback "正在连接 $target 并推送最新节点程序..."
+  $win.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+  $res = Invoke-PanelApi -Path '/panel-api/deploy-target' -Method 'POST' -Body @{ target = $target; mountDrive = 'Y' } -TimeoutSec 65
+  $btnDeploy.IsEnabled = $true
+  $btnDeploy.Content = '⇄ 部署 / 更新'
+
+  if (-not $res) { Show-Feedback '连接本机部署接口超时，请点刷新或重启引擎' $true; return }
+  if ($res.mode -eq 'push-update' -or $res.mode -eq 'ssh-install') {
+    Show-Feedback "✓ $($res.message)"
+    Refresh-PanelData
+  } elseif ($res.mode -eq 'bootstrap-needed') {
+    if ($res.oneLineCmd) { [System.Windows.Clipboard]::SetText([string]$res.oneLineCmd) }
+    Show-Feedback "✓ 已复制一行 PowerShell 安装命令（无桌面脚本），在目标电脑运行一次即自动装入 Documents 并回连！"
+  } else {
+    Show-Feedback $(if ($res.error) { [string]$res.error } else { '部署失败，请检查 Tailscale 连通性' }) $true
+  }
+})
+
+$btnPushAll.Add_Click({
+  $btnPushAll.IsEnabled = $false
+  Show-Feedback '正在向全部已配对电脑推送最新代码并热重启...'
+  $win.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+  $r = Invoke-PanelApi -Path '/panel-api/push-all-updates' -Method 'POST' -Body @{} -TimeoutSec 35
+  $btnPushAll.IsEnabled = $true
+  if ($r -and $r.ok) { Show-Feedback "✓ $($r.message)"; Refresh-PanelData }
+  else { Show-Feedback $(if ($r -and $r.error) { [string]$r.error } else { '暂无在线已配对电脑' }) $true }
+})
+
+$btnCopyBoot.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/bootstrap-command?mountDrive=Y' -Method 'GET'
+  if ($r -and $r.oneLineCmd) {
+    [System.Windows.Clipboard]::SetText([string]$r.oneLineCmd)
+    Show-Feedback '✓ 已复制首次安装命令，粘贴到新电脑 PowerShell 运行一次即可自动装入 Documents 并配对！'
+  } else { Show-Feedback '获取安装命令失败' $true }
+})
+
+$chkClip.Add_Click({
+  if ($script:suppressToggleEvents) { return }
+  $on = [bool]$chkClip.IsChecked
+  $null = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{ clipboardSync = $on }
+  $barClip.Width = if ($on) { 396 } else { 0 }
+  Show-Feedback $(if ($on) { '✓ 已开启跨电脑无缝双向剪贴板' } else { '已暂停剪贴板自动同步' })
+})
+
+$chkAuto.Add_Click({
+  if ($script:suppressToggleEvents) { return }
+  $on = [bool]$chkAuto.IsChecked
+  $r = Invoke-PanelApi -Path '/panel-api/autostart' -Method 'POST' -Body @{ enabled = $on }
+  if ($r -and $r.ok) { Show-Feedback $(if ($on) { '✓ 已开启 Windows 开机后台静默自启' } else { '已关闭开机自启' }) }
+})
+
+$btnCopyConn.Add_Click({
+  if ($txtConn.Text) { [System.Windows.Clipboard]::SetText($txtConn.Text); Show-Feedback '✓ 已复制本机连接串' }
+})
+
+$btnRegen.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/regenerate-token' -Method 'POST'
+  if ($r -and $r.ok) { Refresh-PanelData; Show-Feedback '✓ 已重置访问密钥 Token' }
+})
+
+$btnSaveCfg.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{
+    nodeName = $txtName.Text.Trim()
+    port = [int]($txtPort.Text.Trim())
+    bindHost = $txtBind.Text.Trim()
+    allowWrite = [bool]$chkWrite.IsChecked
+    allowTerminal = [bool]$chkTerm.IsChecked
+    allowAllDrives = [bool]$chkDrives.IsChecked
+    webdavEnabled = [bool]$chkDav.IsChecked
+  }
+  if ($r -and $r.ok) { Start-Sleep -Milliseconds 300; Refresh-PanelData; Show-Feedback '✓ 配置已保存并生效' }
+  else { Show-Feedback '保存失败，请检查端口' $true }
+})
+
+$btnOpenWebPanel.Add_Click({
+  $p = Get-AgentPort
+  Start-Process "http://127.0.0.1:$p/panel"
+})
+
+$btnOpenConsole.Add_Click({
+  # Prefer main DeskCraft Web Studio if running, otherwise open local agent panel
+  $webUp = $false
+  try {
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    $ar = $tcp.BeginConnect('127.0.0.1', 5173, $null, $null)
+    if ($ar.AsyncWaitHandle.WaitOne(180, $false) -and $tcp.Connected) { $webUp = $true }
+    $tcp.Close()
+  } catch {}
+  if ($webUp) { Start-Process 'http://localhost:5173/' }
+  else { Start-Process "http://127.0.0.1:$(Get-AgentPort)/panel" }
+})
+
+$btnRestartNode.Add_Click({
+  if ($script:nodeProc -and -not $script:nodeProc.HasExited) { try { $script:nodeProc.Kill() } catch {} }
+  $script:nodeProc = Start-AgentProcess
+  Start-Sleep -Milliseconds 700
+  Refresh-PanelData
+  Show-Feedback '✓ 后台节点引擎已重启'
+})
+
+function Exit-TrayApp {
+  try { $watchdog.Stop() } catch {}
+  if ($script:nodeProc -and -not $script:nodeProc.HasExited) { try { $script:nodeProc.Kill() } catch {} }
+  $notifyIcon.Visible = $false
+  $notifyIcon.Dispose()
+  $win.Close()
+  $wpfApp.Shutdown()
+}
+
+$btnPower.Add_Click({ Exit-TrayApp })
+
+# Auto-hide when clicking outside (unless user pinned it!)
+$win.Add_Deactivated({
+  if (-not $script:isPinned -and $win.IsVisible) { $win.Hide() }
+})
+
+# Allow dragging window from top bar
+$win.Add_MouseLeftButtonDown({
+  try { $win.DragMove() } catch {}
+})
+
 function Toggle-TrayPanel {
-  if ($form.Visible) {
-    $form.Hide()
+  if ($win.IsVisible) {
+    $win.Hide()
   } else {
     Position-NearTray
     Refresh-PanelData
-    $form.Show()
-    $form.Activate()
+    $win.Show()
+    $win.Activate()
   }
 }
-
-function Exit-TrayApp {
-  if ($script:nodeProc -and -not $script:nodeProc.HasExited) {
-    try { $script:nodeProc.Kill() } catch {}
-  }
-  $notifyIcon.Visible = $false
-  $notifyIcon.Dispose()
-  $form.Close()
-  [System.Windows.Forms.Application]::Exit()
-}
-
-# Click outside popover -> gracefully hide back to system tray
-$form.Add_Deactivate({
-  if ($form.Visible) { $form.Hide() }
-})
 
 # System Tray Icon & Right-Click Quick Menu
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = New-TrayIcon
-$notifyIcon.Text = 'DeskCraft 协同节点'
+$notifyIcon.Text = '拾境 DeskCraft 协同节点'
 $notifyIcon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$mToggle = $menu.Items.Add('显示 / 隐藏托盘面板')
+$mToggle = $menu.Items.Add('显示 / 隐藏托管面板')
 $mToggle.Font = New-Object System.Drawing.Font($mToggle.Font, [System.Drawing.FontStyle]::Bold)
 $mToggle.Add_Click({ Toggle-TrayPanel })
 
-$mPushAll = $menu.Items.Add('一键推送更新到全部已配对电脑')
+$mMountSmb = $menu.Items.Add('双向 SMB 极速挂盘（真实容量）')
+$mMountSmb.Add_Click({ Invoke-MountSmbAction })
+
+$mPushAll = $menu.Items.Add('一键推送更新到全部电脑')
 $mPushAll.Add_Click({
   $r = Invoke-PanelApi -Path '/panel-api/push-all-updates' -Method 'POST' -Body @{} -TimeoutSec 35
-  if ($r -and $r.ok) {
-    $notifyIcon.ShowBalloonTip(2500, '推送更新完成', [string]$r.message, [System.Windows.Forms.ToolTipIcon]::Info)
-  } else {
-    $notifyIcon.ShowBalloonTip(2500, '推送更新提示', '暂无在线已配对电脑，请打开托盘面板先部署目标电脑', [System.Windows.Forms.ToolTipIcon]::Warning)
-  }
-})
-
-$mMountSmb = $menu.Items.Add('双向 SMB 极速挂盘（真实容量 · 免代理）')
-$mMountSmb.Add_Click({
-  $r = Invoke-PanelApi -Path '/panel-api/mount-peer-smb' -Method 'POST' -Body @{ mutual = $true; autoEnablePeer = $true } -TimeoutSec 90
-  if ($r -and $r.ok) {
-    $notifyIcon.ShowBalloonTip(3000, 'SMB 极速挂盘成功', [string]$r.message, [System.Windows.Forms.ToolTipIcon]::Info)
-    Start-Process explorer.exe 'shell:MyComputerFolder'
-  } else {
-    $notifyIcon.ShowBalloonTip(3000, 'SMB 挂盘提示', '请先在托盘面板开启两边本机 SMB 整盘共享', [System.Windows.Forms.ToolTipIcon]::Warning)
-  }
-})
-
-$mCopy = $menu.Items.Add('复制本机一键连接串')
-$mCopy.Add_Click({
-  Refresh-PanelData
-  if ($txtConn.Text) {
-    [System.Windows.Forms.Clipboard]::SetText($txtConn.Text)
-    $notifyIcon.ShowBalloonTip(2000, '已复制连接串', '直接粘贴到另一台电脑即可配对', [System.Windows.Forms.ToolTipIcon]::Info)
-  }
+  if ($r -and $r.ok) { $notifyIcon.ShowBalloonTip(2500, '推送更新完成', [string]$r.message, [System.Windows.Forms.ToolTipIcon]::Info) }
 })
 
 $menu.Items.Add('-') | Out-Null
-
-$mRestart = $menu.Items.Add('重启后台节点')
-$mRestart.Add_Click({
-  if ($script:nodeProc -and -not $script:nodeProc.HasExited) {
-    try { $script:nodeProc.Kill() } catch {}
-  }
-  $script:nodeProc = Start-AgentProcess
-})
-
 $mExit = $menu.Items.Add('退出并停止节点')
 $mExit.Add_Click({ Exit-TrayApp })
-
 $notifyIcon.ContextMenuStrip = $menu
 
-# Left click on tray icon directly pops up the native panel!
 $notifyIcon.Add_MouseClick({
   param($s, $e)
-  if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-    Toggle-TrayPanel
-  }
+  if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Toggle-TrayPanel }
 })
 
-# Auto-heal Watchdog: checks BOTH process existence AND local port reachability!
+# Port-Health Auto-Heal Watchdog (every 4s)
 $script:unhealthyTicks = 0
-$watchdog = New-Object System.Windows.Forms.Timer
-$watchdog.Interval = 4000
+$watchdog = New-Object System.Windows.Threading.DispatcherTimer
+$watchdog.Interval = [TimeSpan]::FromSeconds(4)
 $watchdog.Add_Tick({
   $alive = ($script:nodeProc -and -not $script:nodeProc.HasExited -and (Test-LocalPortAlive))
-  if ($alive) {
-    $script:unhealthyTicks = 0
-    return
-  }
+  if ($alive) { $script:unhealthyTicks = 0; return }
   $script:unhealthyTicks++
   if (-not $script:nodeProc -or $script:nodeProc.HasExited -or $script:unhealthyTicks -ge 2) {
     $script:unhealthyTicks = 0
     try { if ($script:nodeProc -and -not $script:nodeProc.HasExited) { $script:nodeProc.Kill() } } catch {}
     try { $script:nodeProc = Start-AgentProcess } catch {}
     Start-Sleep -Milliseconds 600
-    if ($form.Visible) { Refresh-PanelData }
+    if ($win.IsVisible) { Refresh-PanelData }
   }
 })
 $watchdog.Start()
 
-Refresh-PanelData
+$wpfApp = [System.Windows.Application]::Current
+if (-not $wpfApp) { $wpfApp = New-Object System.Windows.Application }
+$wpfApp.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
 
-# Show native tray popover directly on manual start (NEVER opens a browser tab!)
+Refresh-PanelData
 if (-not $isSilent) {
   Position-NearTray
-  $form.Show()
-  $form.Activate()
+  $win.Show()
+  $win.Activate()
 }
 
-[System.Windows.Forms.Application]::Run()
+$wpfApp.Run() | Out-Null
 $mutex.ReleaseMutex()
 $mutex.Dispose()

@@ -144,11 +144,34 @@ const clipboardBridge = createClipboardBridge({
 
 let cachedSmbStatus = { ready: false, userExists: false, shares: [] };
 let cachedSmbStatusAt = 0;
+let smbRefreshPromise = null;
+function refreshSmbStatusBackground() {
+  if (smbRefreshPromise) return smbRefreshPromise;
+  smbRefreshPromise = getLocalSmbShares()
+    .then((res) => {
+      cachedSmbStatus = res;
+      cachedSmbStatusAt = Date.now();
+      return res;
+    })
+    .catch(() => cachedSmbStatus)
+    .finally(() => {
+      smbRefreshPromise = null;
+    });
+  return smbRefreshPromise;
+}
 async function getCachedSmbStatus(force = false) {
-  if (!force && Date.now() - cachedSmbStatusAt < 30000) return cachedSmbStatus;
-  cachedSmbStatus = await getLocalSmbShares();
-  cachedSmbStatusAt = Date.now();
+  if (force) return refreshSmbStatusBackground();
+  if (Date.now() - cachedSmbStatusAt > 30000) {
+    refreshSmbStatusBackground(); // non-blocking background refresh!
+  }
   return cachedSmbStatus;
+}
+
+let cachedAutoStart = null;
+async function getCachedAutoStart(force = false) {
+  if (!force && cachedAutoStart !== null) return cachedAutoStart;
+  cachedAutoStart = await getAutoStartStatus();
+  return cachedAutoStart;
 }
 
 const handleWebDav = createWebDavHandler({
@@ -775,14 +798,25 @@ async function handleRequest(req, res) {
       if (pathname === '/panel-api/status' && req.method === 'GET') {
         const net = getNetworkAddresses();
         const sys = await getSystemPathsAndDrives();
-        const autoStart = await getAutoStartStatus();
+        const autoStart = await getCachedAutoStart(false);
         const manifest = await buildBundleManifest(__dirname);
         const smbStatus = await getCachedSmbStatus(false);
+        const driveStats = [];
+        for (const d of (sys.drives || ['C:\\']).slice(0, 6)) {
+          try {
+            const st = await fs.statfs(d);
+            const totalGB = Number(((Number(st.blocks) * Number(st.bsize)) / (1024 ** 3)).toFixed(1));
+            const freeGB = Number(((Number(st.bavail) * Number(st.bsize)) / (1024 ** 3)).toFixed(1));
+            const freePct = totalGB > 0 ? Math.max(0, Math.min(100, Math.round((freeGB / totalGB) * 100))) : 0;
+            driveStats.push({ letter: d.replace(/[^A-Za-z]/g, '').toUpperCase(), freeGB, totalGB, freePct });
+          } catch {}
+        }
         const safeConfig = { ...config, smbPassword: config.smbPassword ? '********' : '' };
         return sendJson(res, 200, {
           config: safeConfig,
           network: net,
           system: sys,
+          driveStats,
           autoStart,
           smbStatus,
           pid: process.pid,
@@ -1018,7 +1052,7 @@ async function handleRequest(req, res) {
           davUrl: `http://${bestHost}:${config.port}/dav`,
         });
       }
-      // Mount a paired remote peer directly onto THIS PC as a local Windows Explorer drive (e.g. Y:\)!
+      // Mount a paired remote peer directly onto THIS PC via temp script (ZERO Desktop .bat clutter!)
       if (pathname === '/panel-api/mount-peer' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const drive = String(body.drive || 'Y').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'Y';
@@ -1030,8 +1064,6 @@ async function handleRequest(req, res) {
         if (!peer) {
           return sendJson(res, 400, { error: '当前没有已配对的远程电脑，请先连接或部署对方电脑' });
         }
-        const sys = await getSystemPathsAndDrives();
-        const safePeer = String(peer.name || peer.host).replace(/[<>:"/\\|?*]/g, '_');
         const batContent = buildMountBatScript({
           nodeName: peer.name || peer.host,
           host: peer.host,
@@ -1039,20 +1071,18 @@ async function handleRequest(req, res) {
           token: peer.token,
           driveLetter: drive,
         });
-        const outDir = sys.desktop && existsSync(sys.desktop) ? sys.desktop : __dirname;
-        const outFile = path.join(outDir, `挂载_${safePeer}_为${drive}盘.bat`);
-        await fs.writeFile(outFile, batContent, 'utf8');
+        const tmpBat = path.join(os.tmpdir(), `dc-webdav-${crypto.randomBytes(4).toString('hex')}.bat`);
+        await fs.writeFile(tmpBat, batContent, 'utf8');
         if (body.runNow !== false) {
-          const escFile = outFile.replace(/'/g, "''");
-          runPowerShell(`Start-Process -FilePath 'cmd.exe' -ArgumentList '/c "${escFile}"'`).catch(() => {});
+          const escFile = tmpBat.replace(/'/g, "''");
+          runPowerShell(`Start-Process -FilePath 'cmd.exe' -ArgumentList '/c "${escFile}"' -Wait; Remove-Item '${escFile}' -Force -ErrorAction SilentlyContinue`, 90000).catch(() => {});
         }
         return sendJson(res, 200, {
           ok: true,
           peerName: peer.name || peer.host,
           host: peer.host,
           drive,
-          filePath: outFile,
-          message: `正在把 ${peer.name || peer.host} 挂载为本机 ${drive}:\\（如首次弹出管理员授权请点「是」）`,
+          message: `正在后台挂载 ${peer.name || peer.host} 为本机 ${drive}:\\（不生成桌面脚本）`,
         });
       }
       if (pathname === '/panel-api/mount-script' && req.method === 'GET') {
@@ -1128,6 +1158,7 @@ async function handleRequest(req, res) {
       if (pathname === '/panel-api/autostart' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const autoStart = await setAutoStart(Boolean(body.enabled));
+        cachedAutoStart = autoStart;
         return sendJson(res, 200, { ok: true, autoStart });
       }
       if (pathname === '/panel-api/shutdown' && req.method === 'POST') {
@@ -1437,8 +1468,10 @@ function startHttpListener(retryCount = 0) {
   });
   server.listen(config.port, config.bindHost, () => {
     clipboardBridge.start();
-    // Warm SMB status cache asynchronously so first /panel-api/status is instant!
+    // Warm caches asynchronously so first /panel-api/status responds in <10ms!
     getCachedSmbStatus(true).catch(() => {});
+    getCachedAutoStart(true).catch(() => {});
+    getSystemPathsAndDrives().catch(() => {});
     console.log(`[DeskCraft Remote Agent] "${config.nodeName}" listening on http://${config.bindHost}:${config.port}`);
     console.log(`[DeskCraft Control Panel] http://127.0.0.1:${config.port}/panel`);
   });
