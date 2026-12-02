@@ -202,7 +202,7 @@ async function getSystemPathsAndDrives() {
   };
   try {
     const { stdout } = await runPowerShell(`
-      $drives = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\\\$' } | ForEach-Object { $_.Root })
+      $drives = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { $_.Name })
       @{
         desktop = [Environment]::GetFolderPath('Desktop')
         documents = [Environment]::GetFolderPath('MyDocuments')
