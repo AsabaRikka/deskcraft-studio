@@ -171,10 +171,17 @@ function formatPlatformCanonical(title, rawUrl) {
     if (m) return `${smartTrimWidth(m[1], 18)} · 点点数据`;
   }
 
-  // 3. Bilibili user spaces: `三鲜圆粉的个人空间-三鲜圆粉个人主页` -> `B站 · 三鲜圆粉`
+  // 3. Bilibili spaces & videos: uniform `B站 · ...` so all Bilibili bookmarks align visually when grouped
   if (host === 'space.bilibili.com') {
-    const m = /^(.+?)(?:的个人空间|个人主页)/.exec(title);
-    if (m) return `B站 · ${smartTrimWidth(m[1], 16)}`;
+    const cleanB = title.replace(/^B站\s*·\s*/i, '').trim();
+    const m = /^(.+?)(?:的个人空间|个人主页)/.exec(cleanB);
+    return `B站 · ${smartTrimWidth(m ? m[1] : cleanB, 20)}`;
+  }
+  if (/^(?:www\.|m\.)?bilibili\.com$/i.test(host) && u?.pathname && u.pathname !== '/') {
+    const cleanB = title.replace(/^B站\s*·\s*/i, '').trim();
+    if (cleanB && !/^哔哩哔哩$/i.test(cleanB)) {
+      return `B站 · ${smartTrimWidth(cleanB, 20)}`;
+    }
   }
 
   // 4. GitHub Repositories: crisp `repo · 核心描述` (max ~24 CJK width)

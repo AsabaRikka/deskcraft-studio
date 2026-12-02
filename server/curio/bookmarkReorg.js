@@ -402,6 +402,14 @@ export function buildReorganizedBookmarksData(originalData) {
   // Clean & disambiguate all individual bookmark titles (strip Feishu zero-width watermarks, noisy suffixes, etc.)
   const titleCleanStats = cleanBookmarkTitlesInRoots(cloned.roots);
 
+  // Sort bookmarks inside every sub-folder by canonical site group (same favicon stacked together)
+  // and natural zh-CN name order within each site group!
+  for (const child of cloned.roots.bookmark_bar.children || []) {
+    if (child.type === 'folder') {
+      sortFolderBookmarksBySiteAndName(child);
+    }
+  }
+
   // Hard lossless invariant verification!
   const afterItems = collectAllBookmarks(cloned);
   const afterUnique = new Set(afterItems.map((i) => normalizeBookmarkUrl(i.url)));
@@ -428,6 +436,91 @@ export function buildReorganizedBookmarksData(originalData) {
       tree: summaryTree,
     },
   };
+}
+
+/**
+ * Derive a visual site-group key from a bookmark URL so pages from the same site/favicon
+ * cluster together cleanly inside each folder.
+ */
+export function extractSiteGroupKey(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return 'localhost';
+    if (/(?:^|\.)bilibili\.com$|^b23\.tv$/i.test(host)) return 'bilibili.com';
+    if (/(?:^|\.)feishu\.cn$|(?:^|\.)larkoffice\.com$|(?:^|\.)larksuite\.com$/i.test(host)) return 'feishu.cn';
+    if (/(?:^|\.)dataeye\.com$/i.test(host)) return 'dataeye.com';
+    if (/(?:^|\.)diandian\.com$/i.test(host)) return 'diandian.com';
+    if (/(?:^|\.)github\.com$/i.test(host)) return 'github.com';
+    if (/(?:^|\.)openai\.com$|^chatgpt\.com$/i.test(host)) return 'openai.com';
+    if (/(?:^|\.)nexusmods\.com$/i.test(host)) return 'nexusmods.com';
+    if (/(?:^|\.)sciencedirect\.com$/i.test(host)) return 'sciencedirect.com';
+    // Preserve distinct Google product favicons (Gemini / Antigravity / AI Studio / Gmail / Docs)
+    if (/(?:^|\.)google\.com$/i.test(host)) return host;
+
+    const parts = host.split('.');
+    if (parts.length <= 2) return host;
+    const lastTwo = parts.slice(-2).join('.');
+    if (/^(com|org|net|edu|gov|co)\.(cn|jp|uk|hk|tw|au|kr)$/i.test(lastTwo) && parts.length >= 3) {
+      return parts.slice(-3).join('.');
+    }
+    return lastTwo;
+  } catch {
+    return '';
+  }
+}
+
+const nameCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+/**
+ * Recursively sort URL bookmarks inside folders:
+ *   1. Multi-bookmark same-site clusters first (largest clusters first, then site key A-Z),
+ *      with bookmarks inside each site sorted naturally by display name.
+ *   2. Single-bookmark sites follow below, sorted naturally by display name.
+ * Preserves existing folder order (7-pillar taxonomy).
+ */
+export function sortFolderBookmarksBySiteAndName(folderNode) {
+  if (!folderNode || !Array.isArray(folderNode.children)) return;
+
+  const folders = [];
+  const urls = [];
+  for (const child of folderNode.children) {
+    if (child.type === 'folder') {
+      sortFolderBookmarksBySiteAndName(child);
+      folders.push(child);
+    } else if (child.type === 'url') {
+      urls.push(child);
+    }
+  }
+
+  if (urls.length > 1) {
+    const siteCounts = new Map();
+    const keyOf = new Map();
+    for (const u of urls) {
+      const k = extractSiteGroupKey(u.url);
+      keyOf.set(u, k);
+      siteCounts.set(k, (siteCounts.get(k) || 0) + 1);
+    }
+
+    urls.sort((a, b) => {
+      const ka = keyOf.get(a) || '';
+      const kb = keyOf.get(b) || '';
+      const ca = siteCounts.get(ka) || 0;
+      const cb = siteCounts.get(kb) || 0;
+
+      const aCluster = ca > 1 ? 1 : 0;
+      const bCluster = cb > 1 ? 1 : 0;
+      if (aCluster !== bCluster) return bCluster - aCluster;
+
+      if (aCluster === 1) {
+        if (ca !== cb) return cb - ca;
+        if (ka !== kb) return ka.localeCompare(kb, 'en');
+      }
+      return nameCollator.compare(a.name || '', b.name || '');
+    });
+  }
+
+  folderNode.children = [...folders, ...urls];
 }
 
 /**
