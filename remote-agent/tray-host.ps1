@@ -1150,11 +1150,11 @@ $btnRestartNode.Add_Click({
 
 function Exit-TrayApp {
   try { $watchdog.Stop() } catch {}
+  try { $wakeTimer.Stop() } catch {}
   if ($script:nodeProc -and -not $script:nodeProc.HasExited) { try { $script:nodeProc.Kill() } catch {} }
-  $notifyIcon.Visible = $false
-  $notifyIcon.Dispose()
-  $win.Close()
-  $wpfApp.Shutdown()
+  try { $notifyIcon.Visible = $false; $notifyIcon.Dispose() } catch {}
+  try { $win.Close() } catch {}
+  [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
 }
 
 $btnPower.Add_Click({ Exit-TrayApp })
@@ -1196,6 +1196,15 @@ $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = New-TrayIcon
 $notifyIcon.Text = '拾境 DeskCraft 协同节点'
 $notifyIcon.Visible = $true
+# Promote icon on Windows 11 taskbar so it stays directly visible instead of hidden in overflow
+try {
+  Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object {
+    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+    if ($p -and ($p.ExecutablePath -match 'powershell\.exe$' -or $p.InitialTooltip -match '拾境|DeskCraft')) {
+      Set-ItemProperty -Path $_.PSPath -Name 'IsPromoted' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    }
+  }
+} catch {}
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $mToggle = $menu.Items.Add('显示 / 隐藏托管面板')
@@ -1260,16 +1269,14 @@ $wakeTimer.Add_Tick({
 })
 $wakeTimer.Start()
 
-$wpfApp = [System.Windows.Application]::Current
-if (-not $wpfApp) { $wpfApp = New-Object System.Windows.Application }
-$wpfApp.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
-
 Refresh-PanelData
 if (-not $isSilent) {
   Show-TrayPanel
 }
 
-$wpfApp.Run() | Out-Null
+# Use WPF Dispatcher.Run() directly — unlike Application.Run() in PowerShell 5.1, it NEVER exits prematurely on ms 0
+# and reliably pumps BOTH WPF Window events and WinForms NotifyIcon clicks/menus!
+[System.Windows.Threading.Dispatcher]::Run()
 try { if ($script:showPanelEvent) { $script:showPanelEvent.Dispose() } } catch {}
-$mutex.ReleaseMutex()
+try { $mutex.ReleaseMutex() } catch {}
 $mutex.Dispose()
