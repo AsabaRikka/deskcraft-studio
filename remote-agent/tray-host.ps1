@@ -23,16 +23,25 @@ for ($attempt = 0; $attempt -lt $maxAttempts; $attempt++) {
   if ($isReplace) { Start-Sleep -Milliseconds 350 }
 }
 if (-not $createdNew) {
-  if (-not $isSilent -and -not $isReplace) {
-    [System.Windows.Forms.MessageBox]::Show(
-      '拾境远程协同节点已在右下角系统托盘运行中，请直接点击托盘图标打开面板。',
-      '拾境 DeskCraft 远程节点',
-      [System.Windows.Forms.MessageBoxButtons]::OK,
-      [System.Windows.Forms.MessageBoxIcon]::Information
-    ) | Out-Null
+  # Signal the already-running tray instance to pop open its panel immediately!
+  try {
+    $showEv = [System.Threading.EventWaitHandle]::OpenExisting('Global\DeskCraftRemoteAgentShowPanel')
+    $showEv.Set() | Out-Null
+    $showEv.Dispose()
+  } catch {
+    if (-not $isSilent -and -not $isReplace) {
+      [System.Windows.Forms.MessageBox]::Show(
+        '拾境远程协同节点已在右下角系统托盘运行中，请直接点击托盘图标打开面板。',
+        '拾境 DeskCraft 远程节点',
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Information
+      ) | Out-Null
+    }
   }
   exit 0
 }
+
+$script:showPanelEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Global\DeskCraftRemoteAgentShowPanel')
 
 function Get-AgentPort {
   if (Test-Path $configPath) {
@@ -1182,6 +1191,15 @@ $mToggle.Add_Click({ Toggle-TrayPanel })
 $mMountSmb = $menu.Items.Add('双向 SMB 极速挂盘（真实容量）')
 $mMountSmb.Add_Click({ Invoke-MountSmbAction })
 
+$mOpenSsh = $menu.Items.Add('打开双向 SSH 交互终端')
+$mOpenSsh.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/ssh/open-terminal' -Method 'POST' -Body @{} -TimeoutSec 15
+  if (-not ($r -and $r.ok)) {
+    Toggle-TrayPanel
+    Show-Feedback $(if ($r -and $r.error) { [string]$r.error } else { '请先点击面板中的「双向免密」' }) $true
+  }
+})
+
 $mPushAll = $menu.Items.Add('一键推送更新到全部电脑')
 $mPushAll.Add_Click({
   $r = Invoke-PanelApi -Path '/panel-api/push-all-updates' -Method 'POST' -Body @{} -TimeoutSec 35
@@ -1216,6 +1234,21 @@ $watchdog.Add_Tick({
 })
 $watchdog.Start()
 
+# Lightweight 350ms signal poller so double-clicking VBS/BAT wakes up the existing tray panel immediately
+$wakeTimer = New-Object System.Windows.Threading.DispatcherTimer
+$wakeTimer.Interval = [TimeSpan]::FromMilliseconds(350)
+$wakeTimer.Add_Tick({
+  try {
+    if ($script:showPanelEvent -and $script:showPanelEvent.WaitOne(0)) {
+      Position-NearTray
+      Refresh-PanelData
+      $win.Show()
+      $win.Activate()
+    }
+  } catch {}
+})
+$wakeTimer.Start()
+
 $wpfApp = [System.Windows.Application]::Current
 if (-not $wpfApp) { $wpfApp = New-Object System.Windows.Application }
 $wpfApp.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
@@ -1228,5 +1261,6 @@ if (-not $isSilent) {
 }
 
 $wpfApp.Run() | Out-Null
+try { if ($script:showPanelEvent) { $script:showPanelEvent.Dispose() } } catch {}
 $mutex.ReleaseMutex()
 $mutex.Dispose()
