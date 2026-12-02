@@ -129,18 +129,15 @@ function New-TrayIcon {
   $bmp = New-Object System.Drawing.Bitmap(32, 32)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-  $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
   $g.Clear([System.Drawing.Color]::Transparent)
   $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(37, 99, 235))
-  $g.FillRectangle($bgBrush, 1, 1, 30, 30)
-  $font = New-Object System.Drawing.Font('Microsoft YaHei UI', 15, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-  $sf = New-Object System.Drawing.StringFormat
-  $sf.Alignment = [System.Drawing.StringAlignment]::Center
-  $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-  $g.DrawString('拾', $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF(0, 1, 32, 31)), $sf)
+  $g.FillEllipse($bgBrush, 1, 1, 30, 30)
+  $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2.3)
+  $g.DrawRectangle($whitePen, 8, 9, 6, 6)
+  $g.DrawRectangle($whitePen, 18, 9, 6, 6)
+  $g.DrawRectangle($whitePen, 8, 18, 6, 6)
   $greenBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(52, 211, 153))
-  $g.FillEllipse($greenBrush, 22, 22, 8, 8)
-  $font.Dispose()
+  $g.FillEllipse($greenBrush, 18, 18, 7, 7)
   $g.Dispose()
   $hIcon = $bmp.GetHicon()
   return [System.Drawing.Icon]::FromHandle($hIcon)
