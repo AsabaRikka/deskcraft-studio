@@ -4,11 +4,11 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -n API,WEB -c cyan,magenta \"node server/index.mjs\" \"vite\"",
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"node --use-env-proxy server/index.mjs\" \"vite\"",
     "dev:web": "vite",
-    "dev:api": "node server/index.mjs",
+    "dev:api": "node --use-env-proxy server/index.mjs",
     "build": "tsc -b && vite build",
-    "start": "node server/index.mjs",
+    "start": "node --use-env-proxy server/index.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

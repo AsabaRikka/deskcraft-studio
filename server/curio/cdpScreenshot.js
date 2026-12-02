@@ -299,6 +299,19 @@ class CdpBrowserPool {
           mobile: false,
         });
         await send('Network.enable');
+        await send('Network.setBlockedURLs', {
+          urls: [
+            '*.mp4',
+            '*.webm',
+            '*.m3u8',
+            '*.mp3',
+            '*google-analytics.com*',
+            '*googletagmanager.com*',
+            '*doubleclick.net*',
+            '*hm.baidu.com*',
+            '*sentry.io*',
+          ],
+        }).catch(() => {});
         await send('Network.setUserAgentOverride', {
           userAgent:
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -320,9 +333,9 @@ class CdpBrowserPool {
         let mainFrameId = null;
         let failedMainFrame = false;
 
-        on('Page.loadEventFired', () => finishWait(550));
+        on('Page.loadEventFired', () => finishWait(300));
         on('Page.domContentEventFired', () => {
-          setTimeout(() => finishWait(200), 1600);
+          setTimeout(() => finishWait(150), 1200);
         });
         on('Network.loadingFailed', (p) => {
           if (p.type === 'Document' && p.frameId && p.frameId === mainFrameId && !p.canceled) {

@@ -280,7 +280,7 @@ async function captureHeadlessScreenshot(rawUrl, key) {
     const buf = await cdpPool.captureJpegBuffer(captureUrl, {
       width: vp.width,
       height: vp.height,
-      maxWaitMs: 4600,
+      maxWaitMs: 3200,
     });
     if (!buf || buf.length < 3000) return null;
 
@@ -311,6 +311,10 @@ const FAIL_COOLDOWN_MS = 3 * 60 * 1000;
  */
 export async function getOrCaptureWebPreview({ url, force = false }) {
   if (!url || !/^https?:\/\//i.test(url)) return null;
+  // Instantly skip known private login-wall redirects (saves 4s Chrome time & browser sockets!)
+  if (/(accounts\.feishu\.cn\/accounts\/page\/login|my\.feishu\.cn\/wiki\/)/i.test(url)) {
+    return null;
+  }
   const key = hashUrl(url);
 
   if (!force) {

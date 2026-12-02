@@ -1,9 +1,9 @@
 /**
- * Lightweight client-side concurrency queue for `/api/curio/preview` image loads.
- * Prevents 20+ waterfall cards from saturating the browser's 6 HTTP/1.1 sockets per host
- * while backend headless Chrome captures new screenshots.
+ * Lightweight client-side concurrency queue for uncached `/api/curio/preview` captures.
+ * Keeps uncached captures to max 2 concurrent HTTP/1.1 sockets so the remaining 4 sockets
+ * per host stay wide open for instant (5-15ms) cached screenshots & API requests!
  */
-const MAX_CONCURRENT = 4;
+const MAX_CONCURRENT = 2;
 let activeCount = 0;
 const waiters = [];
 
