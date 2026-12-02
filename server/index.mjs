@@ -3,6 +3,18 @@ import cors from 'cors';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+// Normalize Windows semicolon-delimited NO_PROXY into standard comma-delimited list
+// so Node's `--use-env-proxy` routes overseas sites via Clash while keeping localhost/LAN/Tailscale direct.
+const DEFAULT_BYPASS = ['localhost', '127.0.0.1', '::1', '192.168.*', '10.*', '172.16.*', '100.*', '*.local', '*.ts.net'];
+const existingNoProxy = String(process.env.NO_PROXY || process.env.no_proxy || '')
+  .split(/[;,\s]+/)
+  .map((s) => s.trim().replace(/^\[|\]$/g, ''))
+  .filter(Boolean);
+const mergedNoProxy = Array.from(new Set([...existingNoProxy, ...DEFAULT_BYPASS])).join(',');
+process.env.NO_PROXY = mergedNoProxy;
+process.env.no_proxy = mergedNoProxy;
+
 import { initCurioServices, registerCurioRoutes } from './curio/routes.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.mjs';
 import { registerRemoteRoutes } from './routes/remotes.mjs';

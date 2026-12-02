@@ -17,8 +17,13 @@ import {
   MagnifyingGlass,
   ArrowsLeftRight,
   GlobeSimple,
+  SquaresFour,
+  ListBullets,
+  CloudArrowDown,
+  StopCircle,
 } from '@phosphor-icons/react';
 import { api } from '../api/client.js';
+import { RealBrowserMasonryCard } from './RealBrowserMasonryCard.jsx';
 
 export function RealBrowserFoldersPanel({
   initialBrowser = 'chrome',
@@ -40,6 +45,36 @@ export function RealBrowserFoldersPanel({
   const [busy, setBusy] = useState(false);
   const [autoCloseBrowser, setAutoCloseBrowser] = useState(false);
   const [showBackups, setShowBackups] = useState(false);
+  const [viewMode, setViewMode] = useState('masonry');
+  const [includeSubfolders, setIncludeSubfolders] = useState(true);
+  const [visibleLimit, setVisibleLimit] = useState(60);
+  const [precacheStatus, setPrecacheStatus] = useState(null);
+
+  const loadPrecacheStatus = useCallback(async () => {
+    try {
+      const s = await api.getPreviewPrecacheStatus();
+      setPrecacheStatus(s);
+      return s;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPrecacheStatus();
+  }, [loadPrecacheStatus]);
+
+  useEffect(() => {
+    if (!precacheStatus?.running) return undefined;
+    const timer = setInterval(async () => {
+      const s = await loadPrecacheStatus();
+      if (s && !s.running) {
+        loadTree(browser);
+        onChanged?.();
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [precacheStatus?.running, loadPrecacheStatus, loadTree, browser, onChanged]);
 
   useEffect(() => {
     if (initialBrowser === 'chrome' || initialBrowser === 'edge') {
@@ -86,19 +121,49 @@ export function RealBrowserFoldersPanel({
     [treeData, selectedFolderId]
   );
 
+  // Build descendant folder ID set for the active folder so parent folders can show all bookmarks in waterfall!
+  const activeDescendantIds = useMemo(() => {
+    if (!treeData || !activeFolder) return new Set();
+    const ids = new Set([activeFolder.id]);
+    if (!includeSubfolders) return ids;
+    const collect = (node) => {
+      for (const ch of node.children || []) {
+        ids.add(ch.id);
+        collect(ch);
+      }
+    };
+    const findAndCollect = (nodes) => {
+      for (const n of nodes || []) {
+        if (n.id === activeFolder.id) {
+          collect(n);
+          return true;
+        }
+        if (findAndCollect(n.children)) return true;
+      }
+      return false;
+    };
+    findAndCollect(treeData.roots || []);
+    return ids;
+  }, [treeData, activeFolder, includeSubfolders]);
+
+  useEffect(() => {
+    setVisibleLimit(60);
+  }, [selectedFolderId, filterText, includeSubfolders, browser]);
+
   const folderItems = useMemo(() => {
     if (!treeData || !activeFolder) return [];
     const q = filterText.trim().toLowerCase();
     return (treeData.items || []).filter((item) => {
-      if (item.folderId !== activeFolder.id) return false;
+      if (!activeDescendantIds.has(item.folderId)) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
         item.url.toLowerCase().includes(q) ||
+        (item.folderPath || '').toLowerCase().includes(q) ||
         (item.virtualCategory || '').toLowerCase().includes(q)
       );
     });
-  }, [treeData, activeFolder, filterText]);
+  }, [treeData, activeFolder, activeDescendantIds, filterText]);
 
   const runMutation = async (fn) => {
     setBusy(true);
@@ -192,6 +257,27 @@ export function RealBrowserFoldersPanel({
     );
     if (!ok) return;
     await runMutation((opts) => api.unifyBrowsers(opts));
+  };
+
+  const handleTogglePrecache = async () => {
+    try {
+      if (precacheStatus?.running) {
+        const res = await api.cancelPreviewPrecache();
+        showToast?.(res.message || '已停止预览缓存任务', 'info');
+      } else {
+        const res = await api.startPreviewPrecache({ force: false });
+        if (res.status) setPrecacheStatus(res.status);
+        showToast?.(
+          res.status?.pending > 0
+            ? `已启动后台全库预览缓存（待缓存 ${res.status.pending} 项，已缓存 ${res.status.alreadyCached} 项）`
+            : '所有可抓取书签预览均已缓存完成',
+          'success'
+        );
+      }
+      await loadPrecacheStatus();
+    } catch (err) {
+      showToast?.(err?.message || '操作预览缓存任务失败', 'error');
+    }
   };
 
   const handleRestoreBackup = async (backupName) => {
@@ -320,7 +406,7 @@ export function RealBrowserFoldersPanel({
                 isSelected ? 'bg-white/15 text-white/90' : 'text-[#8E95A2]'
               }`}
             >
-              {folder.directCount}
+              {folder.directCount > 0 ? folder.directCount : folder.totalCount}
             </span>
           </div>
         </div>
@@ -391,6 +477,35 @@ export function RealBrowserFoldersPanel({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              disabled={busy || !treeData}
+              onClick={handleTogglePrecache}
+              className={`h-8.5 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                precacheStatus?.running
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                  : 'bg-[#111214] hover:bg-[#2A2D34] text-white'
+              }`}
+            >
+              {precacheStatus?.running ? (
+                <>
+                  <StopCircle size={14} weight="fill" />
+                  <span>
+                    停止缓存 ({(precacheStatus.alreadyCached || 0) + (precacheStatus.newlyCached || 0)}/
+                    {precacheStatus.total || 0})
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CloudArrowDown size={14} weight="bold" />
+                  <span>
+                    缓存全库预览
+                    {precacheStatus?.cachedFilesOnDisk ? ` (${precacheStatus.cachedFilesOnDisk})` : ''}
+                  </span>
+                </>
+              )}
+            </button>
+
             <button
               type="button"
               disabled={busy || !treeData}
@@ -486,6 +601,36 @@ export function RealBrowserFoldersPanel({
           </div>
         </div>
 
+        {/* Live Preview Pre-Cache & Proxy Status Bar */}
+        {precacheStatus && (precacheStatus.running || precacheStatus.cachedFilesOnDisk > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/85 border border-indigo-200/70 text-[11.5px] text-[#3F444E]">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-700">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    precacheStatus.running ? 'bg-indigo-500 animate-pulse' : 'bg-emerald-500'
+                  }`}
+                />
+                {precacheStatus.running ? '后台全库预览缓存运行中' : '本地预览图缓存就绪'}
+              </span>
+              <span className="text-[#6B7280]">
+                磁盘已缓存 <strong>{precacheStatus.cachedFilesOnDisk}</strong> 张（{precacheStatus.cachedTotalMB} MB）
+              </span>
+              {precacheStatus.running && (
+                <span className="text-indigo-700 font-mono">
+                  进度 {precacheStatus.processed}/{precacheStatus.processed + precacheStatus.pending} · 新增{' '}
+                  {precacheStatus.newlyCached} · 跳过/失败 {precacheStatus.failed + precacheStatus.skipped}
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] font-mono text-[#6B7280] truncate max-w-[360px]">
+              {precacheStatus.proxy?.enabled
+                ? `代理已启用 ${precacheStatus.proxy.proxyUrl}（本地/局域网直连）`
+                : '直连模式（未检测到系统 HTTP 代理）'}
+            </div>
+          </div>
+        )}
+
         {/* Browser Running Safety Notice */}
         {treeData?.running && !treeData?.bridgeOnline && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[12px] text-amber-900">
@@ -576,6 +721,44 @@ export function RealBrowserFoldersPanel({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
+                {/* Waterfall vs List View Switcher */}
+                <div className="inline-flex p-0.5 rounded-lg bg-[#EFEFF1] border border-black/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('masonry')}
+                    className={`px-2.5 py-1 rounded-md text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      viewMode === 'masonry'
+                        ? 'bg-[#111214] text-white shadow-2xs'
+                        : 'text-[#4B505A] hover:text-[#111214]'
+                    }`}
+                  >
+                    <SquaresFour size={13} weight={viewMode === 'masonry' ? 'fill' : 'regular'} />
+                    <span>画廊瀑布流</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    className={`px-2.5 py-1 rounded-md text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      viewMode === 'list'
+                        ? 'bg-[#111214] text-white shadow-2xs'
+                        : 'text-[#4B505A] hover:text-[#111214]'
+                    }`}
+                  >
+                    <ListBullets size={13} weight="bold" />
+                    <span>列表</span>
+                  </button>
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-white border border-black/[0.08] text-[11.5px] font-medium text-[#3F444E] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeSubfolders}
+                    onChange={(e) => setIncludeSubfolders(e.target.checked)}
+                    className="accent-blue-600 rounded"
+                  />
+                  <span>含子目录</span>
+                </label>
+
                 <div className="relative">
                   <MagnifyingGlass size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8E95A2]" />
                   <input
@@ -583,7 +766,7 @@ export function RealBrowserFoldersPanel({
                     value={filterText}
                     onChange={(e) => setFilterText(e.target.value)}
                     placeholder="筛选当前文件夹书签…"
-                    className="h-8 pl-7 pr-3 rounded-lg bg-white border border-black/[0.08] text-[12px] text-[#111214] outline-none focus:border-blue-500 w-[190px]"
+                    className="h-8 pl-7 pr-3 rounded-lg bg-white border border-black/[0.08] text-[12px] text-[#111214] outline-none focus:border-blue-500 w-[180px]"
                   />
                 </div>
 
@@ -630,10 +813,49 @@ export function RealBrowserFoldersPanel({
 
             {folderItems.length === 0 ? (
               <div className="p-12 text-center text-[13px] text-[#8E95A2] space-y-2">
-                <div>当前浏览器文件夹下暂无直接书签（子文件夹请从左侧展开查看）</div>
+                <div>当前浏览器文件夹下暂无匹配书签</div>
+              </div>
+            ) : viewMode === 'masonry' ? (
+              <div className="p-4 max-h-[72vh] overflow-y-auto bg-[#F8F9FB]">
+                <div className="columns-1 sm:columns-2 xl:columns-3 2xl:columns-4 gap-3.5">
+                  {folderItems.slice(0, visibleLimit).map((item) => (
+                    <RealBrowserMasonryCard
+                      key={item.nodeId}
+                      item={item}
+                      checked={selectedNodeIds.has(item.nodeId)}
+                      showFolderBadge={includeSubfolders && activeDescendantIds.size > 1}
+                      onDragStart={(e) => {
+                        const dragIds = selectedNodeIds.has(item.nodeId)
+                          ? Array.from(selectedNodeIds)
+                          : [item.nodeId];
+                        e.dataTransfer.setData('application/x-curio-browser-nodes', JSON.stringify(dragIds));
+                        e.dataTransfer.effectAllowed = 'move';
+                      }}
+                      onToggleSelect={() => {
+                        setSelectedNodeIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(item.nodeId)) next.delete(item.nodeId);
+                          else next.add(item.nodeId);
+                          return next;
+                        });
+                      }}
+                    />
+                  ))}
+                </div>
+                {folderItems.length > visibleLimit && (
+                  <div className="pt-4 pb-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((v) => v + 80)}
+                      className="px-4 py-1.5 rounded-xl bg-white hover:bg-[#F3F4F6] border border-black/[0.1] text-[12px] font-semibold text-[#111214] cursor-pointer shadow-2xs"
+                    >
+                      加载更多书签（已显示 {visibleLimit} / {folderItems.length}）
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="divide-y divide-black/[0.05] max-h-[68vh] overflow-y-auto">
+              <div className="divide-y divide-black/[0.05] max-h-[72vh] overflow-y-auto">
                 {folderItems.map((item) => {
                   const checked = selectedNodeIds.has(item.nodeId);
                   return (

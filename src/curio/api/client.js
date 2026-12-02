@@ -280,6 +280,19 @@ export const api = {
       body: JSON.stringify(payload || {}),
     }),
 
+  getPreviewPrecacheStatus: () => request('/api/curio/preview/precache/status'),
+
+  startPreviewPrecache: (payload) =>
+    request('/api/curio/preview/precache', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  cancelPreviewPrecache: () =>
+    request('/api/curio/preview/precache/cancel', {
+      method: 'POST',
+    }),
+
   restoreBrowserBackup: (browser, payload) =>
     request(`/api/browser-folders/${encodeURIComponent(browser)}/restore`, {
       method: 'POST',

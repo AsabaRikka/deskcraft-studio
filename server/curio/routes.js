@@ -14,6 +14,7 @@ import {
 import { todoManager } from './todo.js';
 import { workspaceStore } from './workspaceStore.js';
 import { getOrCaptureWebPreview } from './preview.js';
+import { previewCacheTask } from './previewCacheTask.js';
 import {
   getBrowserBookmarkTree,
   createRealBrowserFolder,
@@ -1226,6 +1227,30 @@ app.post('/api/browser-folders/:browser/restore', async (req, res) => {
       code: err?.code || 'ERROR',
     });
   }
+});
+
+// Batch full-library preview pre-cache APIs (with proxy diagnostics)
+app.get('/api/curio/preview/precache/status', async (_req, res) => {
+  try {
+    const status = await previewCacheTask.getStatus();
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err?.message || '获取预览缓存状态失败' });
+  }
+});
+
+app.post('/api/curio/preview/precache', async (req, res) => {
+  try {
+    const force = Boolean(req.body?.force);
+    const result = await previewCacheTask.start({ force });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err?.message || '启动全库预览缓存失败' });
+  }
+});
+
+app.post('/api/curio/preview/precache/cancel', (_req, res) => {
+  res.json(previewCacheTask.cancel());
 });
 
 // Real webpage visual preview (cached OG cover + Headless Chrome/Edge screenshot!)

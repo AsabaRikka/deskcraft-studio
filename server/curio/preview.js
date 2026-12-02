@@ -5,11 +5,12 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as cheerio from 'cheerio';
-import { cdpPool, findLocalChromiumBinary } from './cdpScreenshot.js';
+import { cdpPool, detectActiveProxy, findLocalChromiumBinary } from './cdpScreenshot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PREVIEW_DIR = path.resolve(__dirname, '../../data/previews');
@@ -104,9 +105,51 @@ async function removeCachedFiles(key) {
   }
 }
 
+export function hasCachedPreviewSync(url) {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  const key = hashUrl(url);
+  for (const ext of ['.jpg', '.png', '.webp', '.gif']) {
+    const full = path.join(PREVIEW_DIR, `${key}${ext}`);
+    if (existsSync(full)) {
+      try {
+        if (statSync(full).size > 1500) return true;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return false;
+}
+
+export async function getPreviewCacheStats() {
+  const proxy = detectActiveProxy();
+  let fileCount = 0;
+  let totalBytes = 0;
+  try {
+    if (existsSync(PREVIEW_DIR)) {
+      const names = await fs.readdir(PREVIEW_DIR);
+      for (const name of names) {
+        if (!/\.(jpg|jpeg|png|webp|gif)$/i.test(name)) continue;
+        try {
+          const st = await fs.stat(path.join(PREVIEW_DIR, name));
+          if (st.size > 1500) {
+            fileCount += 1;
+            totalBytes += st.size;
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+  return {
+    fileCount,
+    totalMB: Number((totalBytes / (1024 * 1024)).toFixed(2)),
+    proxy,
+  };
+}
+
 async function fetchImageToCache(imageUrl, key, refererUrl = '') {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3200);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(imageUrl, {
       redirect: 'follow',
@@ -162,7 +205,7 @@ async function tryFastOgPreview(rawUrl, key) {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
+  const timer = setTimeout(() => controller.abort(), 4500);
   try {
     const res = await fetch(rawUrl, {
       redirect: 'follow',
@@ -231,32 +274,34 @@ async function tryFastOgPreview(rawUrl, key) {
   return null;
 }
 
-// Fast local reachability check (handles IPv4 127.0.0.1 <-> IPv6 ::1 localhost seamlessly)
+// Fast local TCP reachability check (handles IPv4/IPv6 localhost AND self-signed HTTPS like Sunshine :47990)
 async function resolveReachableLocalUrl(rawUrl) {
-  const tryProbe = async (u) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 900);
-    try {
-      const res = await fetch(u, { method: 'GET', signal: controller.signal });
-      await res.body?.cancel().catch(() => {});
-      return res.status < 500 ? u : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  const direct = await tryProbe(rawUrl);
-  if (direct) return direct;
+  const probeTcp = (host, port) =>
+    new Promise((resolve) => {
+      const sock = net.createConnection({ host, port, timeout: 400 });
+      const done = (ok) => {
+        sock.destroy();
+        resolve(ok);
+      };
+      sock.once('connect', () => done(true));
+      sock.once('timeout', () => done(false));
+      sock.once('error', () => done(false));
+    });
+
   try {
     const parsed = new URL(rawUrl);
+    const port = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
+    if (await probeTcp(parsed.hostname, port)) return rawUrl;
     if (parsed.hostname === '127.0.0.1') {
-      parsed.hostname = 'localhost';
-      return await tryProbe(parsed.href);
-    }
-    if (parsed.hostname === 'localhost') {
-      parsed.hostname = '127.0.0.1';
-      return await tryProbe(parsed.href);
+      if (await probeTcp('localhost', port)) {
+        parsed.hostname = 'localhost';
+        return parsed.href;
+      }
+    } else if (parsed.hostname === 'localhost') {
+      if (await probeTcp('127.0.0.1', port)) {
+        parsed.hostname = '127.0.0.1';
+        return parsed.href;
+      }
     }
   } catch {
     // ignore
@@ -280,7 +325,7 @@ async function captureHeadlessScreenshot(rawUrl, key) {
     const buf = await cdpPool.captureJpegBuffer(captureUrl, {
       width: vp.width,
       height: vp.height,
-      maxWaitMs: 3200,
+      maxWaitMs: 4800,
     });
     if (!buf || buf.length < 3000) return null;
 

@@ -14,6 +14,23 @@ import { spawn } from 'node:child_process';
 
 const IDLE_SHUTDOWN_MS = 3 * 60 * 1000;
 const MAX_CONCURRENT_TABS = 4;
+const CHROME_PROXY_BYPASS =
+  '<local>;localhost;127.0.0.1;[::1];192.168.*;10.*;172.16.*;100.*;*.local;*.ts.net';
+
+export function detectActiveProxy() {
+  const raw = (
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy ||
+    process.env.ALL_PROXY ||
+    process.env.all_proxy ||
+    ''
+  ).trim();
+  if (!raw) return { enabled: false, proxyUrl: '', bypassList: CHROME_PROXY_BYPASS };
+  const normalized = /^[a-z]+:\/\//i.test(raw) ? raw : `http://${raw}`;
+  return { enabled: true, proxyUrl: normalized, bypassList: CHROME_PROXY_BYPASS };
+}
 
 let cachedBrowserBin = undefined;
 export function findLocalChromiumBinary() {
@@ -125,26 +142,34 @@ class CdpBrowserPool {
       const port = await getFreePort();
       const userDataDir = path.join(os.tmpdir(), `curio-cdp-${crypto.randomBytes(5).toString('hex')}`);
 
+      const proxyInfo = detectActiveProxy();
+      const chromeArgs = [
+        '--headless=new',
+        `--remote-debugging-port=${port}`,
+        '--remote-allow-origins=*',
+        '--ignore-certificate-errors',
+        '--disable-gpu',
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--hide-scrollbars',
+        '--mute-audio',
+        '--disable-default-apps',
+        '--disable-extensions',
+        '--disable-sync',
+        '--no-first-run',
+        '--disable-background-networking',
+        '--disable-popup-blocking',
+        `--user-data-dir=${userDataDir}`,
+      ];
+      if (proxyInfo.enabled && proxyInfo.proxyUrl) {
+        chromeArgs.push(`--proxy-server=${proxyInfo.proxyUrl}`);
+        chromeArgs.push(`--proxy-bypass-list=${proxyInfo.bypassList}`);
+      }
+      chromeArgs.push('about:blank');
+
       const child = spawn(
         bin,
-        [
-          '--headless=new',
-          `--remote-debugging-port=${port}`,
-          '--remote-allow-origins=*',
-          '--disable-gpu',
-          '--no-sandbox',
-          '--disable-dev-shm-usage',
-          '--hide-scrollbars',
-          '--mute-audio',
-          '--disable-default-apps',
-          '--disable-extensions',
-          '--disable-sync',
-          '--no-first-run',
-          '--disable-background-networking',
-          '--disable-popup-blocking',
-          `--user-data-dir=${userDataDir}`,
-          'about:blank',
-        ],
+        chromeArgs,
         {
           stdio: 'ignore',
           windowsHide: true,

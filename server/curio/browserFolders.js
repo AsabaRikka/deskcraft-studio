@@ -21,6 +21,7 @@ import { isValidHttpUrl } from './scraper.js';
 import { browserSync } from './browserSync.js';
 import { buildReorganizedBookmarksData, buildUnifiedBookmarksData } from './bookmarkReorg.js';
 import { cleanBookmarkTitlesInRoots } from './bookmarkTitleCleaner.js';
+import { hasCachedPreviewSync, pickViewportForUrl } from './preview.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -237,6 +238,14 @@ export async function getBrowserBookmarkTree(browserId) {
         directCount += 1;
         totalCount += 1;
         const curioBm = curioByUrl.get(normalizeUrl(child.url));
+        const hasDiskPreview = hasCachedPreviewSync(child.url);
+        const resolvedCover =
+          curioBm?.coverImage ||
+          (hasDiskPreview
+            ? curioBm?.id
+              ? `/api/curio/preview?id=${encodeURIComponent(curioBm.id)}`
+              : `/api/curio/preview?url=${encodeURIComponent(child.url)}`
+            : '');
         items.push({
           nodeId: String(child.id),
           guid: child.guid || '',
@@ -249,7 +258,9 @@ export async function getBrowserBookmarkTree(browserId) {
           dateAdded: webkitToIso(child.date_added),
           curioId: curioBm?.id || null,
           virtualCategory: curioBm?.category || '',
-          coverImage: curioBm?.coverImage || '',
+          coverImage: resolvedCover,
+          hasDiskPreview,
+          aspectHint: curioBm?.aspectHint || pickViewportForUrl(child.url).aspectHint,
           favicon: curioBm?.favicon || `https://www.google.com/s2/favicons?domain=${extractDomain(child.url)}&sz=64`,
           healthStatus: curioBm?.healthStatus || 'unchecked',
         });
