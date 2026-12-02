@@ -170,6 +170,14 @@ export function RealBrowserFoldersPanel({
     await runMutation((opts) => api.applyVirtualToBrowser(browser, { mode, ...opts }));
   };
 
+  const handleSmartReorg = async () => {
+    const ok = window.confirm(
+      `确定对 ${treeData?.name || browser} 执行一键智能重组吗？\n\n将把零散文件夹（常用1~5、重复导航站、深层嵌套）无损合并为 7 大清爽主题目录并去除完全重复链接；写入前自动创建备份，随时可点「备份还原」一键回退。`
+    );
+    if (!ok) return;
+    await runMutation((opts) => api.smartReorgBrowser(browser, opts));
+  };
+
   const handleRestoreBackup = async (backupName) => {
     if (!window.confirm(`确定将 ${treeData?.name} 收藏夹还原到备份 ${backupName} 吗？`)) return;
     setShowBackups(false);
@@ -367,6 +375,16 @@ export function RealBrowserFoldersPanel({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              disabled={busy || !treeData}
+              onClick={handleSmartReorg}
+              className="h-8.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Sparkle size={13} weight="fill" />
+              <span>一键智能重组（7大类+去重）</span>
+            </button>
+
             <button
               type="button"
               disabled={busy || !treeData}

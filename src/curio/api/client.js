@@ -262,6 +262,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  smartReorgBrowser: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/smart-reorg`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
   restoreBrowserBackup: (browser, payload) =>
     request(`/api/browser-folders/${encodeURIComponent(browser)}/restore`, {
       method: 'POST',

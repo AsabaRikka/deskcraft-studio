@@ -21,6 +21,7 @@ import {
   deleteRealBrowserFolder,
   moveRealBrowserBookmarks,
   applyVirtualCategoriesToRealBrowser,
+  smartReorganizeRealBrowser,
   restoreBrowserBackup,
 } from './browserFolders.js';
 
@@ -1172,6 +1173,18 @@ app.post('/api/browser-folders/:browser/apply-virtual', async (req, res) => {
   } catch (err) {
     res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
       error: err?.message || '同步虚拟分类到浏览器失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/smart-reorg', async (req, res) => {
+  try {
+    const result = await smartReorganizeRealBrowser(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '智能整理真实浏览器收藏夹失败',
       code: err?.code || 'ERROR',
     });
   }

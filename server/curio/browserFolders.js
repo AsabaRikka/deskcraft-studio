@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { store, normalizeUrl, extractDomain } from './store.js';
 import { isValidHttpUrl } from './scraper.js';
 import { browserSync } from './browserSync.js';
+import { buildReorganizedBookmarksData } from './bookmarkReorg.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -317,9 +318,17 @@ async function mutateBrowserBookmarksFile(browserId, { forceWhileRunning = false
   if (running && closeBrowser) {
     try {
       await execFileAsync('taskkill', ['/IM', meta.processName, '/T'], { timeout: 5000, windowsHide: true }).catch(() => {});
-      for (let i = 0; i < 12; i += 1) {
+      for (let i = 0; i < 8; i += 1) {
         await new Promise((r) => setTimeout(r, 350));
         if (!(await isBrowserRunning(browserId))) break;
+      }
+      if (await isBrowserRunning(browserId)) {
+        // Edge/Chrome background Startup Boost processes may ignore WM_CLOSE; force-close remaining
+        await execFileAsync('taskkill', ['/F', '/IM', meta.processName, '/T'], { timeout: 5000, windowsHide: true }).catch(() => {});
+        for (let i = 0; i < 6; i += 1) {
+          await new Promise((r) => setTimeout(r, 300));
+          if (!(await isBrowserRunning(browserId))) break;
+        }
       }
       running = await isBrowserRunning(browserId);
     } catch {
@@ -636,6 +645,25 @@ export async function applyVirtualCategoriesToRealBrowser(
   });
 }
 
+export async function smartReorganizeRealBrowser(browserId, { dryRun = false, forceWhileRunning = false, closeBrowser = false } = {}) {
+  const { meta, filePath } = resolveBrowserBookmarksPath(browserId);
+  if (dryRun) {
+    const raw = await fs.readFile(filePath, 'utf8');
+    const json = JSON.parse(raw);
+    const { stats } = buildReorganizedBookmarksData(json);
+    return { ok: true, dryRun: true, browser: browserId, name: meta.name, stats };
+  }
+
+  return mutateBrowserBookmarksFile(browserId, { forceWhileRunning, closeBrowser }, (json) => {
+    const { data, stats } = buildReorganizedBookmarksData(json);
+    json.roots = data.roots;
+    return {
+      stats,
+      message: `已完成 ${meta.name} 智能整理：文件夹 ${stats.beforeFolders} → ${stats.afterFolders}，无损保留全部 ${stats.afterUnique} 条唯一书签（去重 ${stats.duplicatesRemovedCount} 条），已自动备份可随时一键还原`,
+    };
+  });
+}
+
 export async function restoreBrowserBackup(browserId, { backupName, forceWhileRunning = false, closeBrowser = false }) {
   const safeName = path.basename(String(backupName || ''));
   if (!safeName.startsWith(`${browserId}-`) || !safeName.endsWith('.Bookmarks.bak')) {
@@ -648,9 +676,16 @@ export async function restoreBrowserBackup(browserId, { backupName, forceWhileRu
   let running = await isBrowserRunning(browserId);
   if (running && closeBrowser) {
     await execFileAsync('taskkill', ['/IM', meta.processName, '/T'], { timeout: 5000, windowsHide: true }).catch(() => {});
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       await new Promise((r) => setTimeout(r, 350));
       if (!(await isBrowserRunning(browserId))) break;
+    }
+    if (await isBrowserRunning(browserId)) {
+      await execFileAsync('taskkill', ['/F', '/IM', meta.processName, '/T'], { timeout: 5000, windowsHide: true }).catch(() => {});
+      for (let i = 0; i < 6; i += 1) {
+        await new Promise((r) => setTimeout(r, 300));
+        if (!(await isBrowserRunning(browserId))) break;
+      }
     }
     running = await isBrowserRunning(browserId);
   }
