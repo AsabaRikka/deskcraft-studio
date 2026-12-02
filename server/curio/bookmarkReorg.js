@@ -118,8 +118,12 @@ function classifyBookmark(item) {
     return ['游戏与 ACG 娱乐', 'Galgame 与二次元'];
   }
 
-  // 3. Network Proxy, Devices & Hackintosh (pulled cleanly out of ACGNPM!)
-  if (folder === '机场' || /(clash|v2ray|sing-box|机场|jichang|pikpak|torrent|subconverter|订阅)/i.test(hay)) {
+  // 4. Network Proxy, Devices & Hackintosh (pulled cleanly out of ACGNPM!)
+  if (
+    folder === '机场' ||
+    (/(clash|v2ray|sing-box|机场|jichang|pikpak|torrent|subconverter|节点订阅|梯子|科学上网)/i.test(hay) &&
+      !/(gemini|chatgpt|claude|家庭组|成品号|发卡网|pro会员|ai ultra)/i.test(hay))
+  ) {
     return ['效率工具与网络', '网络代理与科学上网'];
   }
   if (['Device', '黑苹果'].includes(folder) || /(黑苹果|hackintosh|uup dump|renegade project|opencore)/i.test(hay)) {
