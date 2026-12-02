@@ -65,18 +65,6 @@ export function RealBrowserFoldersPanel({
   }, [loadPrecacheStatus]);
 
   useEffect(() => {
-    if (!precacheStatus?.running) return undefined;
-    const timer = setInterval(async () => {
-      const s = await loadPrecacheStatus();
-      if (s && !s.running) {
-        loadTree(browser);
-        onChanged?.();
-      }
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [precacheStatus?.running, loadPrecacheStatus, loadTree, browser, onChanged]);
-
-  useEffect(() => {
     if (initialBrowser === 'chrome' || initialBrowser === 'edge') {
       setBrowser(initialBrowser);
     }
@@ -115,6 +103,18 @@ export function RealBrowserFoldersPanel({
   useEffect(() => {
     loadTree(browser);
   }, [browser, loadTree]);
+
+  useEffect(() => {
+    if (!precacheStatus?.running) return undefined;
+    const timer = setInterval(async () => {
+      const s = await loadPrecacheStatus();
+      if (s && !s.running) {
+        loadTree(browser);
+        onChanged?.();
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [precacheStatus?.running, loadPrecacheStatus, loadTree, browser, onChanged]);
 
   const activeFolder = useMemo(
     () => treeData?.flatFolders?.find((f) => f.id === selectedFolderId) || treeData?.roots?.[0] || null,
@@ -680,7 +680,7 @@ export function RealBrowserFoldersPanel({
       ) : treeData ? (
         <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] gap-4 items-start">
           {/* Left: Real Browser Folder Tree */}
-          <div className="bg-white rounded-2xl border border-black/[0.06] shadow-2xs overflow-hidden">
+          <div className="bg-white rounded-2xl border border-black/[0.06] shadow-2xs overflow-hidden lg:sticky lg:top-4">
             <div className="px-3.5 py-3 border-b border-black/[0.06] flex items-center justify-between gap-2 bg-[#FAFAFA]">
               <div>
                 <div className="text-[13px] font-bold text-[#111214]">浏览器真实文件夹</div>
@@ -816,7 +816,7 @@ export function RealBrowserFoldersPanel({
                 <div>当前浏览器文件夹下暂无匹配书签</div>
               </div>
             ) : viewMode === 'masonry' ? (
-              <div className="p-4 max-h-[72vh] overflow-y-auto bg-[#F8F9FB]">
+              <div className="p-4 bg-[#F8F9FB]">
                 <div className="columns-1 sm:columns-2 xl:columns-3 2xl:columns-4 gap-3.5">
                   {folderItems.slice(0, visibleLimit).map((item) => (
                     <RealBrowserMasonryCard

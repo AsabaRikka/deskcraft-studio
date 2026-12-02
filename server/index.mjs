@@ -35,12 +35,21 @@ registerRemoteRoutes(app);
 registerFileRoutes(app);
 registerSystemRoutes(app);
 
-// Serve built single-entry frontend in production
+// Serve built single-entry frontend in production (never cache index.html so F5 always loads latest bundle)
 const distDir = path.resolve(__dirname, '../dist');
 if (existsSync(distDir)) {
-  app.use(express.static(distDir));
+  app.use(
+    express.static(distDir, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
+      },
+    })
+  );
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
