@@ -13,6 +13,7 @@ import {
 } from './connectors.js';
 import { todoManager } from './todo.js';
 import { workspaceStore } from './workspaceStore.js';
+import { getOrCaptureWebPreview } from './preview.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1094,6 +1095,46 @@ app.post('/api/settings/test-ai', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(400).json({ ok: false, error: err?.message || '连接测试失败' });
+  }
+});
+
+// Real webpage visual preview (cached OG cover + Headless Chrome/Edge screenshot!)
+app.get('/api/curio/preview', async (req, res) => {
+  try {
+    const id = String(req.query.id || '').trim();
+    const force = req.query.refresh === '1';
+    const bm = id ? store.getBookmarkById?.(id) || store.getBookmarks().find((b) => b.id === id) : null;
+    const targetUrl = String(req.query.url || bm?.finalUrl || bm?.url || '').trim();
+    if (!isValidHttpUrl(targetUrl)) return res.status(400).end();
+
+    const preview = await getOrCaptureWebPreview({ url: targetUrl, force });
+    if (!preview || !preview.filePath) {
+      res.setHeader('Cache-Control', 'public, max-age=120');
+      return res.status(404).end();
+    }
+
+    // Persist discovered preview & natural waterfall aspectHint onto bookmark (non-blocking)
+    if (bm && (!bm.coverImage || force || bm.aspectHint !== preview.aspectHint)) {
+      const previewApiUrl = `/api/curio/preview?id=${encodeURIComponent(bm.id)}`;
+      store
+        .updateBookmark(bm.id, {
+          coverImage: previewApiUrl,
+          aspectHint: preview.aspectHint || bm.aspectHint || 'landscape',
+        })
+        .catch(() => {});
+    }
+
+    const etag = `W/"${Math.floor(preview.mtimeMs)}-${preview.size}"`;
+    res.setHeader('Content-Type', preview.mime);
+    res.setHeader('ETag', etag);
+    res.setHeader('X-Preview-Source', preview.source || 'cache');
+    res.setHeader('Cache-Control', force ? 'no-cache' : 'public, max-age=86400, stale-while-revalidate=86400');
+    if (!force && req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+    return res.sendFile(preview.filePath);
+  } catch {
+    return res.status(500).end();
   }
 });
 

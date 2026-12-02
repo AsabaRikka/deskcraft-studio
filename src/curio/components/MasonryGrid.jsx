@@ -1,15 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkCard } from './BookmarkCard.jsx';
 
-const INITIAL_BATCH = 48;
-const STEP_BATCH = 40;
+const INITIAL_BATCH = 32;
+const STEP_BATCH = 28;
 
 function estimateCardWeight(bm, compact) {
-  let weight = compact ? 135 : 175;
-  if (bm.coverImage) {
-    if (bm.aspectHint === 'portrait') weight += 300;
-    else if (bm.aspectHint === 'square') weight += 235;
-    else weight += 185;
+  let weight = compact ? 130 : 175;
+  const raw = `${bm.domain || ''} ${bm.url || ''}`.toLowerCase();
+  const isChat = bm.itemType === 'chat';
+  if (!isChat) {
+    const aspect =
+      bm.aspectHint ||
+      (/(xiaohongshu|reddit|zhihu|feishu|notion|yuque|juejin|substack|medium|mp\.weixin)/i.test(raw)
+        ? 'portrait'
+        : /(space\.bilibili|bilibili\.com\/list|twitter|x\.com|weibo|douyin|dribbble|behance|pinterest)/i.test(raw)
+          ? 'square'
+          : 'landscape');
+    if (aspect === 'portrait') weight += compact ? 190 : 285;
+    else if (aspect === 'square') weight += compact ? 165 : 230;
+    else weight += compact ? 140 : 185;
   } else {
     weight += 64;
   }

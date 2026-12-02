@@ -68,11 +68,15 @@ export function DetailDrawer({
     setNotes(bookmark.notes || '');
     setTagInput('');
     setImgStage(
-      !bookmark.coverImage
-        ? 'none'
-        : needsProxyForImage(bookmark.coverImage)
-          ? 'proxy'
-          : 'direct'
+      bookmark.coverImage
+        ? bookmark.coverImage.startsWith('/api/')
+          ? 'preview'
+          : needsProxyForImage(bookmark.coverImage)
+            ? 'proxy'
+            : 'direct'
+        : bookmark.itemType !== 'chat' && /^https?:\/\//i.test(bookmark.url || '')
+          ? 'preview'
+          : 'none'
     );
     setNotice('');
     setFollowupInput('');
@@ -187,7 +191,9 @@ export function DetailDrawer({
       ? bookmark.coverImage
       : bookmark && imgStage === 'proxy'
         ? getImageProxyUrl(bookmark.coverImage)
-        : '';
+        : bookmark && imgStage === 'preview'
+          ? `/api/curio/preview?id=${encodeURIComponent(bookmark.id)}&url=${encodeURIComponent(bookmark.finalUrl || bookmark.url || '')}`
+          : '';
 
   const health = getHealthMeta(bookmark?.healthStatus);
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Star,
   ArrowUpRight,
@@ -9,11 +9,25 @@ import {
   User,
   Check,
   ListChecks,
+  Browser,
+  Camera,
 } from '@phosphor-icons/react';
 import { getHealthMeta, getImageProxyUrl, pickEditorialBg } from './healthMeta.js';
 import { getPlatformMeta, needsProxyForImage } from './platformMeta.js';
 
-export function BookmarkCard({
+function inferWaterfallAspect(bookmark) {
+  if (bookmark.aspectHint) return bookmark.aspectHint;
+  const raw = `${bookmark.domain || ''} ${bookmark.url || ''}`.toLowerCase();
+  if (/(xiaohongshu|reddit|zhihu|feishu|notion|yuque|juejin|substack|medium|mp\.weixin)/i.test(raw)) {
+    return 'portrait';
+  }
+  if (/(space\.bilibili|bilibili\.com\/list|twitter|x\.com|weibo|douyin|dribbble|behance|pinterest)/i.test(raw)) {
+    return 'square';
+  }
+  return 'landscape';
+}
+
+export const BookmarkCard = memo(function BookmarkCard({
   bookmark,
   compact,
   selected,
@@ -25,71 +39,134 @@ export function BookmarkCard({
   onQuickAddTodo,
   checkingId,
 }) {
-  const initialStage = !bookmark.coverImage
-    ? 'none'
-    : needsProxyForImage(bookmark.coverImage)
-      ? 'proxy'
-      : 'direct';
+  const cardRef = useRef(null);
+  const platformMeta = getPlatformMeta(bookmark.platform);
+  const isChat =
+    bookmark.itemType === 'chat' ||
+    platformMeta?.id === 'gemini' ||
+    platformMeta?.id === 'chatgpt' ||
+    platformMeta?.id === 'muse' ||
+    platformMeta?.id === 'doubao';
+  const canAutoPreview = !isChat && /^https?:\/\//i.test(bookmark.url || '');
+
+  const [inView, setInView] = useState(Boolean(bookmark.coverImage));
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [liveIframe, setLiveIframe] = useState(false);
+
+  const initialStage = useMemo(() => {
+    if (bookmark.coverImage) {
+      if (bookmark.coverImage.startsWith('/api/')) return 'preview';
+      return needsProxyForImage(bookmark.coverImage) ? 'proxy' : 'direct';
+    }
+    return canAutoPreview ? 'preview' : 'none';
+  }, [bookmark.coverImage, canAutoPreview]);
 
   const [imgStage, setImgStage] = useState(initialStage);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [faviconError, setFaviconError] = useState(false);
+
+  useEffect(() => {
+    setImgStage(initialStage);
+    setImgLoaded(false);
+  }, [initialStage, bookmark.id]);
+
+  // Lazy-trigger real webpage preview ONLY when card approaches viewport (saves CPU on 1000+ bookmarks!)
+  useEffect(() => {
+    if (inView || !canAutoPreview) return;
+    const el = cardRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setInView(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '280px 0px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [inView, canAutoPreview]);
 
   const health = getHealthMeta(bookmark.healthStatus);
   const isChecking = checkingId === bookmark.id;
   const sources = Array.isArray(bookmark.sources) ? bookmark.sources : [];
   const hasChrome = sources.includes('chrome');
   const hasEdge = sources.includes('edge');
-  const platformMeta = getPlatformMeta(bookmark.platform);
-  const isChat = bookmark.itemType === 'chat' || platformMeta?.id === 'gemini' || platformMeta?.id === 'chatgpt' || platformMeta?.id === 'muse' || platformMeta?.id === 'doubao';
 
-  const imgSrc =
-    imgStage === 'direct'
-      ? bookmark.coverImage
-      : imgStage === 'proxy'
-        ? getImageProxyUrl(bookmark.coverImage)
-        : '';
+  const previewUrl = useMemo(() => {
+    const qs = new URLSearchParams({
+      id: bookmark.id,
+      url: bookmark.finalUrl || bookmark.url || '',
+    });
+    if (refreshNonce > 0) {
+      qs.set('refresh', '1');
+      qs.set('_t', String(refreshNonce));
+    }
+    return `/api/curio/preview?${qs.toString()}`;
+  }, [bookmark.id, bookmark.finalUrl, bookmark.url, refreshNonce]);
+
+  const imgSrc = useMemo(() => {
+    if (imgStage === 'direct') return bookmark.coverImage;
+    if (imgStage === 'proxy') return getImageProxyUrl(bookmark.coverImage);
+    if (imgStage === 'preview' && inView) return previewUrl;
+    return '';
+  }, [imgStage, bookmark.coverImage, inView, previewUrl]);
 
   const handleImgError = () => {
     if (imgStage === 'direct' && bookmark.coverImage && !bookmark.coverImage.startsWith('/api/')) {
       setImgStage('proxy');
+    } else if (imgStage === 'proxy' && canAutoPreview) {
+      setImgStage('preview');
+      setInView(true);
     } else {
       setImgStage('none');
     }
   };
 
+  const handleRefreshPreview = (e) => {
+    e.stopPropagation();
+    setLiveIframe(false);
+    setImgLoaded(false);
+    setInView(true);
+    setImgStage('preview');
+    setRefreshNonce(Date.now());
+  };
+
   const healthPillText = (() => {
     if (isChecking) return '检测中…';
-    if (bookmark.healthStatus === 'live') {
-      return bookmark.latencyMs ? `${bookmark.latencyMs}ms` : '可用';
-    }
-    if (bookmark.healthStatus === 'redirect') {
-      return bookmark.httpStatus ? `${bookmark.httpStatus} 重定向` : '重定向';
-    }
-    if (bookmark.healthStatus === 'dead') {
-      return bookmark.httpStatus ? `${bookmark.httpStatus} 失效` : '失效';
-    }
+    if (bookmark.healthStatus === 'live') return bookmark.latencyMs ? `${bookmark.latencyMs}ms` : '可用';
+    if (bookmark.healthStatus === 'redirect') return bookmark.httpStatus ? `${bookmark.httpStatus} 重定向` : '重定向';
+    if (bookmark.healthStatus === 'dead') return bookmark.httpStatus ? `${bookmark.httpStatus} 失效` : '失效';
     if (bookmark.healthStatus === 'timeout') return '超时';
     return '待测';
   })();
 
-  const aspectFallbackHeight =
-    bookmark.aspectHint === 'portrait'
-      ? 'min-h-[240px]'
-      : bookmark.aspectHint === 'square'
-        ? 'min-h-[200px]'
-        : 'min-h-[150px]';
+  const aspectKind = inferWaterfallAspect(bookmark);
+  const skeletonHeightClass = compact
+    ? 'h-[132px]'
+    : aspectKind === 'portrait'
+      ? 'h-[235px]'
+      : aspectKind === 'square'
+        ? 'h-[195px]'
+        : 'h-[162px]';
+
+  const maxImgHeightClass = compact
+    ? 'max-h-[210px]'
+    : aspectKind === 'portrait'
+      ? 'max-h-[360px]'
+      : aspectKind === 'square'
+        ? 'max-h-[290px]'
+        : 'max-h-[230px]';
 
   return (
     <article
+      ref={cardRef}
       onClick={() => {
-        if (selectionMode) {
-          onToggleSelect?.(bookmark.id);
-        } else {
-          onSelect(bookmark);
-        }
+        if (selectionMode) onToggleSelect?.(bookmark.id);
+        else onSelect(bookmark);
       }}
-      className={`group relative bg-white rounded-2xl border overflow-hidden cursor-pointer transition-all duration-200 ${
+      className={`group perf-card relative bg-white rounded-2xl border overflow-hidden cursor-pointer transition-all duration-200 ${
         selected
           ? 'border-[#2563EB] ring-2 ring-[#2563EB]/20 shadow-[0_8px_28px_-10px_rgba(37,99,235,0.22)]'
           : 'border-black/[0.06] shadow-[0_1px_2px_rgba(17,18,20,0.03),0_8px_24px_-12px_rgba(17,18,20,0.08)] hover:shadow-[0_4px_12px_rgba(17,18,20,0.05),0_20px_38px_-16px_rgba(17,18,20,0.14)] hover:-translate-y-0.5'
@@ -104,7 +181,7 @@ export function BookmarkCard({
         }}
         title={selected ? '取消选中' : '选中批量操作'}
         aria-label={selected ? '取消选中' : '选中'}
-        className={`absolute top-2.5 left-2.5 z-10 w-6 h-6 rounded-full flex items-center justify-center border transition-all duration-150 cursor-pointer ${
+        className={`absolute top-2.5 left-2.5 z-20 w-6 h-6 rounded-full flex items-center justify-center border transition-all duration-150 cursor-pointer ${
           selected
             ? 'bg-[#2563EB] border-[#2563EB] text-white opacity-100 scale-100'
             : selectionMode
@@ -114,58 +191,107 @@ export function BookmarkCard({
       >
         <Check size={12} weight="bold" />
       </button>
-      {/* Visual Preview Header */}
-      {imgSrc ? (
-        <div className={`relative w-full bg-[#F3F4F6] overflow-hidden ${!imgLoaded ? aspectFallbackHeight : ''}`}>
-          {!imgLoaded && (
-            <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-[#F3F4F6] via-[#ECEEF2] to-[#F3F4F6]" />
-          )}
-          <img
-            src={imgSrc}
-            alt={bookmark.title}
-            loading="lazy"
-            onLoad={() => setImgLoaded(true)}
-            onError={handleImgError}
-            className={`w-full h-auto max-h-[340px] object-cover block transition-all duration-500 ease-out group-hover:scale-[1.025] ${
-              imgLoaded ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/28 to-transparent opacity-65 group-hover:opacity-85 transition-opacity" />
-
-          <div className="absolute left-3 bottom-3 flex items-center gap-1.5">
-            {platformMeta && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium backdrop-blur-md border shadow-xs ${platformMeta.badgeClass}`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${platformMeta.dotClass}`} />
-                {platformMeta.label}
+      {/* Visual Webpage Preview Header (Live Iframe OR Real Webpage Screenshot/OG Waterfall!) */}
+      {liveIframe ? (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative w-full h-[260px] bg-white border-b border-black/[0.06] overflow-hidden"
+        >
+          <div className="h-7 px-3 bg-[#F3F4F6] border-b border-black/[0.06] flex items-center justify-between text-[10.5px] font-mono text-[#6B7280]">
+            <div className="flex items-center gap-1.5 truncate">
+              <span className="w-2 h-2 rounded-full bg-rose-400" />
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <span className="ml-1 truncate">{bookmark.domain || bookmark.url}</span>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLiveIframe(false);
+              }}
+              className="px-2 py-0.5 rounded bg-white border border-black/[0.08] text-[#111214] font-sans text-[10.5px] font-semibold cursor-pointer hover:bg-[#111214] hover:text-white"
+            >
+              退出交互
+            </button>
+          </div>
+          <div className="relative w-full h-[233px] overflow-hidden bg-white">
+            <iframe
+              title={bookmark.title}
+              src={bookmark.finalUrl || bookmark.url}
+              sandbox="allow-scripts allow-same-origin allow-forms"
+              className="w-[200%] h-[200%] origin-top-left scale-50 border-0"
+            />
+          </div>
+        </div>
+      ) : imgStage !== 'none' && !isChat ? (
+        <div className={`relative w-full bg-[#F3F4F6] border-b border-black/[0.05] overflow-hidden ${!imgLoaded ? skeletonHeightClass : ''}`}>
+          {/* Subtle Mini Browser Top Bar */}
+          <div className="h-6 px-2.5 bg-[#F7F8FA]/95 border-b border-black/[0.05] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 min-w-0 pl-0 group-hover:pl-6 transition-[padding] duration-150">
+              <span className="w-1.5 h-1.5 rounded-full bg-black/15 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-black/15 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-black/15 shrink-0" />
+              <span className="ml-1 text-[10px] font-mono text-[#78808F] truncate">
+                {bookmark.domain || bookmark.siteName}
+              </span>
+            </div>
+            {(bookmark.collectionName || bookmark.originalFolder) && (
+              <span className="text-[10px] text-[#8E95A2] truncate max-w-[42%]">
+                {bookmark.collectionName || bookmark.originalFolder}
               </span>
             )}
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-medium backdrop-blur-md border shadow-xs tabular-nums ${health.pillOverlay}`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${health.dotClass} ${
-                  isChecking ? 'animate-ping' : ''
+          </div>
+
+          <div className={`relative w-full overflow-hidden bg-[#ECEEF2] ${!imgLoaded ? 'h-full' : ''}`}>
+            {!imgLoaded && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#F3F4F6] via-[#EBEEF4] to-[#F3F4F6] animate-pulse">
+                <GlobeSimple size={20} className="text-[#9CA3AF]" />
+                <span className="text-[10.5px] font-medium text-[#8E95A2]">
+                  {inView ? '正在生成网页预览…' : '等待加载预览'}
+                </span>
+              </div>
+            )}
+            {imgSrc && (
+              <img
+                src={imgSrc}
+                alt={bookmark.title}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setImgLoaded(true)}
+                onError={handleImgError}
+                className={`w-full h-auto ${maxImgHeightClass} object-cover object-top block transition-all duration-300 ease-out group-hover:scale-[1.02] ${
+                  imgLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
               />
-              <span>{healthPillText}</span>
-            </span>
+            )}
+
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/35 to-transparent opacity-70 group-hover:opacity-90 transition-opacity" />
+
+            <div className="absolute left-2.5 bottom-2.5 flex items-center gap-1.5">
+              {platformMeta && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium backdrop-blur-md border shadow-xs ${platformMeta.badgeClass}`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${platformMeta.dotClass}`} />
+                  {platformMeta.label}
+                </span>
+              )}
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium backdrop-blur-md border shadow-xs tabular-nums ${health.pillOverlay}`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${health.dotClass} ${isChecking ? 'animate-ping' : ''}`} />
+                <span>{healthPillText}</span>
+              </span>
+            </div>
           </div>
         </div>
       ) : isChat ? (
-        /* Dedicated Refined AI Chat Header */
         <div className="relative px-4 pt-3.5 pb-3 bg-gradient-to-br from-[#F4F7FF] via-[#F7F8FC] to-[#F1F3F8] border-b border-black/[0.045]">
-          <div
-            className={`flex items-center gap-1.5 pr-10 mb-2 transition-[padding] duration-150 ${
-              selected || selectionMode ? 'pl-6' : 'group-hover:pl-6'
-            }`}
-          >
+          <div className={`flex items-center gap-1.5 pr-10 mb-2 transition-[padding] duration-150 ${selected || selectionMode ? 'pl-6' : 'group-hover:pl-6'}`}>
             {platformMeta && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${platformMeta.badgeClass}`}
-              >
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${platformMeta.badgeClass}`}>
                 <ChatCircleText size={11} weight="fill" />
                 {platformMeta.label}
               </span>
@@ -176,42 +302,23 @@ export function BookmarkCard({
               </span>
             )}
           </div>
-          <div className="text-[11px] text-[#6B7280] truncate">
-            {bookmark.collectionName || 'AI 对话知识存档'}
-          </div>
+          <div className="text-[11px] text-[#6B7280] truncate">{bookmark.collectionName || 'AI 对话知识存档'}</div>
         </div>
       ) : (
-        /* Editorial cover for standard links without OG images */
-        <div
-          className={`relative px-4 pt-3.5 pb-3 bg-gradient-to-br ${pickEditorialBg(
-            bookmark.domain || bookmark.id
-          )} border-b border-black/[0.04]`}
-        >
-          <div
-            className={`flex items-center gap-1.5 mb-2.5 pr-10 transition-[padding] duration-150 ${
-              selected || selectionMode ? 'pl-6' : 'group-hover:pl-6'
-            }`}
-          >
+        /* Graceful fallback when target page is offline / unreachable */
+        <div className={`relative px-4 pt-3.5 pb-3 bg-gradient-to-br ${pickEditorialBg(bookmark.domain || bookmark.id)} border-b border-black/[0.04]`}>
+          <div className={`flex items-center gap-1.5 mb-2.5 pr-10 transition-[padding] duration-150 ${selected || selectionMode ? 'pl-6' : 'group-hover:pl-6'}`}>
             {platformMeta && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${platformMeta.badgeClass}`}
-              >
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${platformMeta.badgeClass}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${platformMeta.dotClass}`} />
                 {platformMeta.label}
               </span>
             )}
-            <span
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium border tabular-nums ${health.badgeClass}`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${health.dotClass} ${
-                  isChecking ? 'animate-ping' : ''
-                }`}
-              />
+            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium border tabular-nums ${health.badgeClass}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${health.dotClass} ${isChecking ? 'animate-ping' : ''}`} />
               <span>{healthPillText}</span>
             </span>
           </div>
-
           <div className="flex items-center justify-between gap-2">
             <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-[#78808F] truncate">
               {bookmark.siteName || bookmark.domain}
@@ -226,62 +333,90 @@ export function BookmarkCard({
       )}
 
       {/* Hover Floating Quick Actions */}
-      <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onQuickAddTodo?.(bookmark);
-          }}
-          title="加入 Microsoft To Do 计划"
-          className="w-8 h-8 rounded-full bg-white/90 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#2563EB] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
-          aria-label="加入待办计划"
-        >
-          <ListChecks size={14} weight="bold" />
-        </button>
+      {!liveIframe && (
+        <div className="absolute top-8 right-2 z-10 flex items-center gap-1">
+          {canAutoPreview && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLiveIframe(true);
+                }}
+                title="在卡片内打开实时网页交互预览"
+                className="w-7 h-7 rounded-full bg-white/92 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#2563EB] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+                aria-label="实时网页预览"
+              >
+                <Browser size={13} weight="bold" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRefreshPreview}
+                title="重新抓取网页预览截图"
+                className="w-7 h-7 rounded-full bg-white/92 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#111214] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+                aria-label="刷新预览图"
+              >
+                <Camera size={13} weight="bold" />
+              </button>
+            </>
+          )}
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onQuickCheck(bookmark);
-          }}
-          title="重新检测链接可用性"
-          className="w-8 h-8 rounded-full bg-white/90 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#111214] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
-          aria-label="重新测活"
-        >
-          <ArrowsClockwise size={14} className={isChecking ? 'animate-spin text-[#2563EB]' : ''} />
-        </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickAddTodo?.(bookmark);
+            }}
+            title="加入 Microsoft To Do 计划"
+            className="w-7 h-7 rounded-full bg-white/92 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#2563EB] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+            aria-label="加入待办计划"
+          >
+            <ListChecks size={13} weight="bold" />
+          </button>
 
-        <a
-          href={bookmark.finalUrl || bookmark.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          title={isChat ? '打开原对话' : '在新标签页打开'}
-          className="w-8 h-8 rounded-full bg-white/90 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#111214] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
-          aria-label="打开原链接"
-        >
-          <ArrowUpRight size={14} weight="bold" />
-        </a>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickCheck(bookmark);
+            }}
+            title="重新检测链接可用性"
+            className="w-7 h-7 rounded-full bg-white/92 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#111214] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+            aria-label="重新测活"
+          >
+            <ArrowsClockwise size={13} className={isChecking ? 'animate-spin text-[#2563EB]' : ''} />
+          </button>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleFavorite(bookmark);
-          }}
-          title={bookmark.favorite ? '取消星标' : '设为星标'}
-          className={`w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border shadow-xs transition-all duration-150 active:scale-95 cursor-pointer ${
-            bookmark.favorite
-              ? 'bg-[#111214] text-amber-300 border-[#111214] opacity-100'
-              : 'bg-white/90 text-[#3F444E] border-black/[0.08] hover:bg-white hover:text-[#111214] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
-          }`}
-          aria-label={bookmark.favorite ? '取消星标' : '设为星标'}
-        >
-          <Star size={14} weight={bookmark.favorite ? 'fill' : 'regular'} />
-        </button>
-      </div>
+          <a
+            href={bookmark.finalUrl || bookmark.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title={isChat ? '打开原对话' : '在新标签页打开'}
+            className="w-7 h-7 rounded-full bg-white/92 text-[#3F444E] border border-black/[0.08] hover:bg-white hover:text-[#111214] backdrop-blur-md shadow-xs flex items-center justify-center transition-all duration-150 active:scale-95 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+            aria-label="打开原链接"
+          >
+            <ArrowUpRight size={13} weight="bold" />
+          </a>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(bookmark);
+            }}
+            title={bookmark.favorite ? '取消星标' : '设为星标'}
+            className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border shadow-xs transition-all duration-150 active:scale-95 cursor-pointer ${
+              bookmark.favorite
+                ? 'bg-[#111214] text-amber-300 border-[#111214] opacity-100'
+                : 'bg-white/92 text-[#3F444E] border-black/[0.08] hover:bg-white hover:text-[#111214] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
+            }`}
+            aria-label={bookmark.favorite ? '取消星标' : '设为星标'}
+          >
+            <Star size={13} weight={bookmark.favorite ? 'fill' : 'regular'} />
+          </button>
+        </div>
+      )}
 
       {/* Card Content */}
       <div className={compact ? 'p-3.5 space-y-2' : 'p-4 space-y-2.5'}>
@@ -297,18 +432,9 @@ export function BookmarkCard({
         )}
 
         {bookmark.summary || bookmark.description ? (
-          <p
-            className={`text-[12.5px] text-[#5A606B] leading-[1.58] ${
-              compact ? 'line-clamp-2' : 'line-clamp-3'
-            }`}
-          >
+          <p className={`text-[12.5px] text-[#5A606B] leading-[1.58] ${compact ? 'line-clamp-2' : 'line-clamp-3'}`}>
             {bookmark.aiGenerated && (
-              <Sparkle
-                size={12}
-                weight="fill"
-                className="inline-block mr-1 -mt-0.5 text-[#2563EB]"
-                aria-label="AI 概要"
-              />
+              <Sparkle size={12} weight="fill" className="inline-block mr-1 -mt-0.5 text-[#2563EB]" aria-label="AI 概要" />
             )}
             {bookmark.summary || bookmark.description}
           </p>
@@ -319,17 +445,13 @@ export function BookmarkCard({
         {!compact && Array.isArray(bookmark.tags) && bookmark.tags.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {bookmark.tags.slice(0, 3).map((tag) => (
-              <span
-                key={tag}
-                className="text-[11px] text-[#5A606B] bg-[#F3F4F6] px-2 py-0.5 rounded-full"
-              >
+              <span key={tag} className="text-[11px] text-[#5A606B] bg-[#F3F4F6] px-2 py-0.5 rounded-full">
                 {tag}
               </span>
             ))}
           </div>
         )}
 
-        {/* Footer: Favicon + Domain + Browser/Platform Badges + Category */}
         <div className="pt-2 border-t border-black/[0.045] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {bookmark.favicon && !faviconError ? (
@@ -372,4 +494,4 @@ export function BookmarkCard({
       </div>
     </article>
   );
-}
+});
