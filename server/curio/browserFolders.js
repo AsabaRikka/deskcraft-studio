@@ -20,6 +20,7 @@ import { store, normalizeUrl, extractDomain } from './store.js';
 import { isValidHttpUrl } from './scraper.js';
 import { browserSync } from './browserSync.js';
 import { buildReorganizedBookmarksData } from './bookmarkReorg.js';
+import { cleanBookmarkTitlesInRoots } from './bookmarkTitleCleaner.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -660,6 +661,23 @@ export async function smartReorganizeRealBrowser(browserId, { dryRun = false, fo
     return {
       stats,
       message: `已完成 ${meta.name} 智能整理：文件夹 ${stats.beforeFolders} → ${stats.afterFolders}，无损保留全部 ${stats.afterUnique} 条唯一书签（去重 ${stats.duplicatesRemovedCount} 条），已自动备份可随时一键还原`,
+    };
+  });
+}
+
+export async function cleanRealBrowserTitles(browserId, { dryRun = false, forceWhileRunning = false, closeBrowser = false } = {}) {
+  const { meta, filePath } = resolveBrowserBookmarksPath(browserId);
+  if (dryRun) {
+    const json = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    const stats = cleanBookmarkTitlesInRoots(json.roots);
+    return { ok: true, dryRun: true, browser: browserId, name: meta.name, stats };
+  }
+
+  return mutateBrowserBookmarksFile(browserId, { forceWhileRunning, closeBrowser }, (json) => {
+    const stats = cleanBookmarkTitlesInRoots(json.roots);
+    return {
+      stats,
+      message: `已完成 ${meta.name} 书签名称净化：共清理并重命名 ${stats.renamedCount} / ${stats.totalChecked} 条书签（已自动备份，可随时一键还原）`,
     };
   });
 }

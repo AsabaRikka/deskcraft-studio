@@ -6,6 +6,7 @@
  * into a clean 7-pillar bookmark bar hierarchy (max depth 2) with exact-URL deduplication.
  */
 import crypto from 'node:crypto';
+import { cleanBookmarkTitlesInRoots } from './bookmarkTitleCleaner.js';
 
 const CHROME_EPOCH_OFFSET_US = 11644473600000000n;
 
@@ -387,6 +388,9 @@ export function buildReorganizedBookmarksData(originalData) {
     cloned.roots.synced.date_modified = nowTs;
   }
 
+  // Clean & disambiguate all individual bookmark titles (strip Feishu zero-width watermarks, noisy suffixes, etc.)
+  const titleCleanStats = cleanBookmarkTitlesInRoots(cloned.roots);
+
   // Hard lossless invariant verification!
   const afterItems = collectAllBookmarks(cloned);
   const afterUnique = new Set(afterItems.map((i) => normalizeBookmarkUrl(i.url)));
@@ -408,6 +412,8 @@ export function buildReorganizedBookmarksData(originalData) {
       pinnedRootCount: pinnedRootNodes.length,
       duplicatesRemovedCount: duplicatesRemoved.length,
       duplicatesSample: duplicatesRemoved.slice(0, 12),
+      titlesRenamedCount: titleCleanStats.renamedCount,
+      titlesSample: titleCleanStats.samples,
       tree: summaryTree,
     },
   };

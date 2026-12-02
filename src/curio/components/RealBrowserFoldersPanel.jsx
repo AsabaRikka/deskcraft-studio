@@ -178,6 +178,14 @@ export function RealBrowserFoldersPanel({
     await runMutation((opts) => api.smartReorgBrowser(browser, opts));
   };
 
+  const handleCleanTitles = async () => {
+    const ok = window.confirm(
+      `确定批量净化 ${treeData?.name || browser} 中所有书签的显示名称吗？\n\n将自动去除飞书隐形乱码水印、冗余站点后缀（- 飞书云文档 / - ScienceDirect / - 知乎等）、HTML 标签，并为同名项（如 AdXray / Docs）补全唯一编号；操作前自动备份可一键还原。`
+    );
+    if (!ok) return;
+    await runMutation((opts) => api.cleanBrowserTitles(browser, opts));
+  };
+
   const handleRestoreBackup = async (backupName) => {
     if (!window.confirm(`确定将 ${treeData?.name} 收藏夹还原到备份 ${backupName} 吗？`)) return;
     setShowBackups(false);
@@ -383,6 +391,16 @@ export function RealBrowserFoldersPanel({
             >
               <Sparkle size={13} weight="fill" />
               <span>一键智能重组（7大类+去重）</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !treeData}
+              onClick={handleCleanTitles}
+              className="h-8.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-200 text-[12px] font-semibold text-emerald-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <PencilSimple size={13} weight="bold" />
+              <span>净化书签名称</span>
             </button>
 
             <button

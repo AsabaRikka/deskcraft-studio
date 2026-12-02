@@ -22,6 +22,7 @@ import {
   moveRealBrowserBookmarks,
   applyVirtualCategoriesToRealBrowser,
   smartReorganizeRealBrowser,
+  cleanRealBrowserTitles,
   restoreBrowserBackup,
 } from './browserFolders.js';
 
@@ -1185,6 +1186,18 @@ app.post('/api/browser-folders/:browser/smart-reorg', async (req, res) => {
   } catch (err) {
     res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
       error: err?.message || '智能整理真实浏览器收藏夹失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/clean-titles', async (req, res) => {
+  try {
+    const result = await cleanRealBrowserTitles(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '批量净化书签名称失败',
       code: err?.code || 'ERROR',
     });
   }

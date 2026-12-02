@@ -268,6 +268,12 @@ export const api = {
       body: JSON.stringify(payload || {}),
     }),
 
+  cleanBrowserTitles: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/clean-titles`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
   restoreBrowserBackup: (browser, payload) =>
     request(`/api/browser-folders/${encodeURIComponent(browser)}/restore`, {
       method: 'POST',
