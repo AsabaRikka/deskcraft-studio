@@ -7,5 +7,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" /b powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0tray-host.ps1"
+start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0tray-host.ps1"
 exit /b 0
