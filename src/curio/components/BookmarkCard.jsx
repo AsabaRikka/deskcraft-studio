@@ -61,8 +61,10 @@ export const BookmarkCard = memo(function BookmarkCard({
   const [inView, setInView] = useState(Boolean(bookmark.coverImage));
   const [slotReady, setSlotReady] = useState(Boolean(bookmark.coverImage));
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [retryCount, setRetryCount] = useState(0);
   const [liveIframe, setLiveIframe] = useState(false);
   const releaseSlotRef = useRef(null);
+  const retryTimerRef = useRef(null);
 
   const initialStage = useMemo(() => {
     if (bookmark.coverImage) {
@@ -79,7 +81,16 @@ export const BookmarkCard = memo(function BookmarkCard({
   useEffect(() => {
     setImgStage(initialStage);
     setImgLoaded(false);
-  }, [initialStage, bookmark.id]);
+    setRetryCount(0);
+    if (bookmark.coverImage?.startsWith('/api/')) {
+      setInView(true);
+      setSlotReady(true);
+    }
+  }, [initialStage, bookmark.id, bookmark.coverImage]);
+
+  useEffect(() => () => {
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+  }, []);
 
   // Lazy-trigger real webpage preview ONLY when card approaches viewport (saves CPU on 1000+ bookmarks!)
   useEffect(() => {
@@ -139,16 +150,18 @@ export const BookmarkCard = memo(function BookmarkCard({
   const hasEdge = sources.includes('edge');
 
   const previewUrl = useMemo(() => {
+    // Use clean ID-only URL (no raw third-party tracking URLs in query string -> immune to ad-blockers & busts old 404 cache!)
     const qs = new URLSearchParams({
       id: bookmark.id,
-      url: bookmark.finalUrl || bookmark.url || '',
+      v: '2',
     });
+    if (retryCount > 0) qs.set('r', String(retryCount));
     if (refreshNonce > 0) {
       qs.set('refresh', '1');
       qs.set('_t', String(refreshNonce));
     }
     return `/api/curio/preview?${qs.toString()}`;
-  }, [bookmark.id, bookmark.finalUrl, bookmark.url, refreshNonce]);
+  }, [bookmark.id, retryCount, refreshNonce]);
 
   const imgSrc = useMemo(() => {
     if (imgStage === 'direct') return bookmark.coverImage;
@@ -164,6 +177,11 @@ export const BookmarkCard = memo(function BookmarkCard({
     } else if (imgStage === 'proxy' && canAutoPreview) {
       setImgStage('preview');
       setInView(true);
+    } else if (imgStage === 'preview' && retryCount === 0 && !isLocalhostLike(bookmark.url) && !isLoginWalledDomain(bookmark.url)) {
+      // Auto-retry once after 1.5s in case server just restarted or network hiccupped
+      retryTimerRef.current = setTimeout(() => {
+        setRetryCount(1);
+      }, 1500);
     } else {
       setImgStage('none');
     }
@@ -171,9 +189,11 @@ export const BookmarkCard = memo(function BookmarkCard({
 
   const handleRefreshPreview = (e) => {
     e.stopPropagation();
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     finishSlot();
     setLiveIframe(false);
     setImgLoaded(false);
+    setRetryCount(0);
     setSlotReady(false);
     setInView(true);
     setImgStage('preview');

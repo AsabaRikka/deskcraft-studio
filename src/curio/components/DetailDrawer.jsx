@@ -192,7 +192,7 @@ export function DetailDrawer({
       : bookmark && imgStage === 'proxy'
         ? getImageProxyUrl(bookmark.coverImage)
         : bookmark && imgStage === 'preview'
-          ? `/api/curio/preview?id=${encodeURIComponent(bookmark.id)}&url=${encodeURIComponent(bookmark.finalUrl || bookmark.url || '')}`
+          ? `/api/curio/preview?id=${encodeURIComponent(bookmark.id)}&v=2`
           : '';
 
   const health = getHealthMeta(bookmark?.healthStatus);

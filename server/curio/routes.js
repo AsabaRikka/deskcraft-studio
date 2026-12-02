@@ -1200,7 +1200,7 @@ app.get('/api/curio/preview', async (req, res) => {
 
     const preview = await getOrCaptureWebPreview({ url: targetUrl, force });
     if (!preview || !preview.filePath) {
-      res.setHeader('Cache-Control', 'public, max-age=120');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       return res.status(404).end();
     }
 

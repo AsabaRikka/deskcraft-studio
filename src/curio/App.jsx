@@ -109,6 +109,7 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('newest');
   const [compact, setCompact] = useState(false);
+  const [previewEpoch, setPreviewEpoch] = useState(0);
 
   // Multi-select batch management
   const [selectionMode, setSelectionMode] = useState(false);
@@ -1016,6 +1017,19 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
               <button
                 type="button"
                 onClick={() => {
+                  setPreviewEpoch((n) => n + 1);
+                  showToast('正在重新加载当前页面网页预览图…');
+                }}
+                title="重新加载所有卡片的网页预览截图"
+                className="h-8.5 px-3 rounded-full text-[12.5px] font-medium border bg-white text-[#4B505A] border-black/[0.07] hover:bg-[#F3F4F6] hover:text-[#111214] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <ArrowsClockwise size={14} />
+                <span>刷新预览图</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   if (selectionMode) clearSelection();
                   else setSelectionMode(true);
                 }}
@@ -1194,6 +1208,7 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
             />
           ) : (
             <MasonryGrid
+              key={`grid-${previewEpoch}`}
               bookmarks={filteredBookmarks}
               compact={compact}
               selectedIds={selectedIds}
