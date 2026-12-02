@@ -98,6 +98,8 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   const [workbenchState, setWorkbenchState] = useState<{ file: FileItem; mode: 'preview' | 'edit' } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: FileItem } | null>(null);
   const clickTimerRef = useRef<number | null>(null);
+  const scanCacheRef = useRef<Map<string, WorkspaceScanResult>>(new Map());
+  const softwareLoadedRef = useRef(false);
   const [selectedApp, setSelectedApp] = useState<SoftwareItem | null>(null);
   const [selectedProc, setSelectedProc] = useState<ProcessItem | null>(null);
 
@@ -158,16 +160,30 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   }, [notify]);
 
   const loadWorkspaceScan = useCallback(async (workspaceId: string, nextSubPath = '') => {
-    setScanning(true);
-    setScanError(null);
+    const cacheKey = `${workspaceId}::${nextSubPath}`;
+    const cached = scanCacheRef.current.get(cacheKey);
+    if (cached) {
+      // Instant 0ms stale-while-revalidate display!
+      setScan(cached);
+      setScanError(null);
+      setScanning(false);
+    } else {
+      setScanning(true);
+      setScanError(null);
+    }
     try {
       const data = await api.scanWorkspace(workspaceId, nextSubPath);
+      scanCacheRef.current.set(cacheKey, data);
+      if (scanCacheRef.current.size > 24) {
+        const firstKey = scanCacheRef.current.keys().next().value;
+        if (firstKey) scanCacheRef.current.delete(firstKey);
+      }
       setScan(data);
       setSelectedFile((prev) =>
         prev ? data.items.find((i) => i.path === prev.path) || null : null
       );
     } catch (err) {
-      setScanError((err as Error).message);
+      if (!cached) setScanError((err as Error).message);
     } finally {
       setScanning(false);
     }
@@ -211,12 +227,18 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     [notify]
   );
 
-  // Initial load
+  // Initial load: ONLY fetch fast bootstrap (~15ms), NEVER block startup with heavy software/process scans!
   useEffect(() => {
     loadBootstrap();
-    loadSoftware(false);
-    loadProcesses(true);
-  }, [loadBootstrap, loadSoftware, loadProcesses]);
+  }, [loadBootstrap]);
+
+  // Lazy-load Installed Software only when user actually opens the Software tab
+  useEffect(() => {
+    if (activeTab === 'software' && !softwareLoadedRef.current) {
+      softwareLoadedRef.current = true;
+      loadSoftware(false);
+    }
+  }, [activeTab, loadSoftware]);
 
   // Auto-poll processes every 3s while on Processes tab
   useEffect(() => {
@@ -341,7 +363,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
       clickTimerRef.current = null;
       setSelectedFile(null);
       setWorkbenchState({ file: item, mode: 'preview' });
-    }, 210);
+    }, 155);
   }
 
   // Left Double-Click (or explicit Edit button) -> Direct Online Editor!

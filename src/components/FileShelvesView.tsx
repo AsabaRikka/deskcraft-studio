@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { motion } from 'motion/react';
+import { memo, useState } from 'react';
 import {
   CaretDown,
   CaretRight,
@@ -72,7 +71,7 @@ const FORMAT_ORDER: FileCategory[] = [
   'others',
 ];
 
-export function FileShelvesView({
+export const FileShelvesView = memo(function FileShelvesView({
   scan,
   items,
   selectedItemId,
@@ -276,17 +275,13 @@ export function FileShelvesView({
       ) : (
         /* Clear Semantic Topic Shelves */
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
-          {buckets.map((shelf, idx) => {
+          {buckets.map((shelf) => {
             const isCollapsed = Boolean(collapsed[shelf.id]);
             const isDragTarget = dragOverShelf === shelf.id;
 
             return (
-              <motion.section
+              <section
                 key={shelf.id}
-                layout
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.22, delay: Math.min(idx * 0.025, 0.16) }}
                 onDragOver={(e) => {
                   if (groupMode !== 'topic') return;
                   e.preventDefault();
@@ -303,9 +298,9 @@ export function FileShelvesView({
                   if (fileName) onAssignShelf(fileName, shelf.id);
                   setDraggingFile(null);
                 }}
-                className={`surface-card rounded-2xl overflow-hidden transition-all ${
+                className={`surface-card rounded-2xl overflow-hidden transition-colors ${
                   isDragTarget
-                    ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-[var(--bg-canvas)] scale-[1.01]'
+                    ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-[var(--bg-canvas)]'
                     : ''
                 }`}
               >
@@ -407,11 +402,11 @@ export function FileShelvesView({
                               e.stopPropagation();
                               onContextMenuItem(item, e.clientX, e.clientY);
                             }}
-                            className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
+                            className={`group perf-row flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-blue-600/[0.08] border-blue-500/40 shadow-2xs'
+                                ? 'bg-blue-600/[0.08] border-blue-500/40'
                                 : 'bg-transparent border-transparent hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:border-[var(--border-subtle)]'
-                            } ${isDragging ? 'opacity-45 scale-[0.98]' : ''}`}
+                            } ${isDragging ? 'opacity-45' : ''}`}
                           >
                             <DotsSixVertical
                               size={12}
@@ -424,6 +419,7 @@ export function FileShelvesView({
                                   src={api.getFileImageUrl(item.path, item.remoteHostId)}
                                   alt={item.name}
                                   loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover"
                                 />
                               </div>
@@ -505,7 +501,7 @@ export function FileShelvesView({
                     )}
                   </div>
                 )}
-              </motion.section>
+              </section>
             );
           })}
 
@@ -526,7 +522,7 @@ export function FileShelvesView({
       )}
     </div>
   );
-}
+});
 
 function MetricPill({
   label,

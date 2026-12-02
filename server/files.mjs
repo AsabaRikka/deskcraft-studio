@@ -331,6 +331,22 @@ function buildFileFlags(isDirectory, ext, size) {
   };
 }
 
+const scanResultCache = new Map();
+const SCAN_CACHE_TTL_MS = 20000;
+
+async function mapWithConcurrency(list, concurrency, fn) {
+  const results = new Array(list.length);
+  let idx = 0;
+  const worker = async () => {
+    while (idx < list.length) {
+      const i = idx++;
+      results[i] = await fn(list[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
+  return results;
+}
+
 export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
   const resolvedRoot = path.resolve(rootDir);
   const cleanSub = String(subPath || '').replace(/^[/\\]+/, '');
@@ -352,21 +368,39 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
   const state = await loadState();
   const shelfScopeKey = cleanSub ? `${workspaceId}::${cleanSub.toLowerCase()}` : workspaceId;
   const shelfConfig = state.customShelves[shelfScopeKey] || { shelves: [], assignments: {} };
+
+  const cacheKey = `${workspaceId}::${resolvedDir.toLowerCase()}`;
+  const shelfSig = JSON.stringify(shelfConfig);
+  const cached = scanResultCache.get(cacheKey);
+  if (
+    cached &&
+    cached.dirMtimeMs === statDir.mtimeMs &&
+    cached.shelfSig === shelfSig &&
+    Date.now() - cached.ts < SCAN_CACHE_TTL_MS
+  ) {
+    return {
+      ...cached.result,
+      history: state.history.filter(
+        (h) => path.resolve(h.workspacePath).toLowerCase() === resolvedDir.toLowerCase()
+      ),
+    };
+  }
+
   const entries = await fs.readdir(resolvedDir, { withFileTypes: true });
+  const visibleEntries = entries.filter((entry) => {
+    const lower = entry.name.toLowerCase();
+    return !IGNORED_NAMES.has(lower) && !entry.name.startsWith('~$');
+  });
   const now = Date.now();
   const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
 
-  const items = [];
-  for (const entry of entries) {
-    const lower = entry.name.toLowerCase();
-    if (IGNORED_NAMES.has(lower) || entry.name.startsWith('~$')) continue;
-
+  const rawItems = await mapWithConcurrency(visibleEntries, 24, async (entry) => {
     const fullPath = path.join(resolvedDir, entry.name);
     let stats;
     try {
       stats = await fs.stat(fullPath);
     } catch {
-      continue;
+      return null;
     }
 
     const isDirectory = entry.isDirectory();
@@ -384,7 +418,8 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
         const counts = { documents: 0, images: 0, media: 0, code: 0, archives: 0, folders: 0 };
         let hasDesignProject = false;
         let hasCodeProject = false;
-        const sample = sub.slice(0, 50);
+        const sample = sub.slice(0, 24);
+        const fileStatsPromises = [];
         for (const s of sample) {
           if (s.isDirectory()) {
             counts.folders += 1;
@@ -397,13 +432,14 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
             }
             const sc = classifyFile(s.name, false);
             if (sc in counts) counts[sc] += 1;
-            try {
-              const ss = await fs.stat(path.join(fullPath, s.name));
-              folderSize += ss.size;
-            } catch {
-              // ignore unreadable
-            }
+            fileStatsPromises.push(
+              fs.stat(path.join(fullPath, s.name)).then((ss) => ss.size).catch(() => 0)
+            );
           }
+        }
+        if (fileStatsPromises.length > 0) {
+          const sizes = await Promise.all(fileStatsPromises);
+          for (const sz of sizes) folderSize += sz;
         }
         innerSummary = { counts, hasDesignProject, hasCodeProject };
       } catch {
@@ -418,7 +454,7 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
     const customShelfId = shelfConfig.assignments?.[entry.name] || null;
     const relPath = path.relative(resolvedRoot, fullPath).replace(/\\/g, '/');
 
-    items.push({
+    return {
       id: `${workspaceId}::${relPath}`,
       name: entry.name,
       path: fullPath,
@@ -435,8 +471,9 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
       birthtimeMs: stats.birthtimeMs,
       isStale,
       ...buildFileFlags(isDirectory, ext, size),
-    });
-  }
+    };
+  });
+  const items = rawItems.filter(Boolean);
 
   // Breadcrumbs
   const relSegments = cleanSub ? cleanSub.split(/[\\/]+/).filter(Boolean) : [];
@@ -473,7 +510,7 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
     .filter((h) => path.resolve(h.workspacePath).toLowerCase() === resolvedDir.toLowerCase())
     .slice(0, 12);
 
-  return {
+  const result = {
     workspaceId,
     shelfScopeKey,
     rootPath: resolvedRoot,
@@ -496,6 +533,18 @@ export async function scanWorkspace(workspaceId, rootDir, subPath = '') {
     },
     history: workspaceHistory,
   };
+
+  if (scanResultCache.size > 40) {
+    const oldestKey = scanResultCache.keys().next().value;
+    if (oldestKey) scanResultCache.delete(oldestKey);
+  }
+  scanResultCache.set(cacheKey, {
+    ts: Date.now(),
+    dirMtimeMs: statDir.mtimeMs,
+    shelfSig,
+    result,
+  });
+  return result;
 }
 
 // Smart AI + Semantic Auto-Classify for current directory (folders + files!)

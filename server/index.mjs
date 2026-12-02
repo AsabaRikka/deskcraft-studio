@@ -691,12 +691,21 @@ app.get('/api/files/image', async (req, res) => {
     if (remoteHostId) {
       const remote = await getRemoteHostById(remoteHostId);
       if (!remote) return res.status(404).end();
+      res.setHeader('Cache-Control', 'public, max-age=300');
       return pipeRemoteStream(req, res, remote, targetPath);
     }
     if (!(await isPathAllowed(targetPath)) || !existsSync(targetPath)) {
       return res.status(404).end();
     }
-    res.sendFile(path.resolve(targetPath), { dotfiles: 'allow' });
+    const resolved = path.resolve(targetPath);
+    const st = await fs.stat(resolved);
+    const etag = `W/"${Math.floor(st.mtimeMs)}-${st.size}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    if (req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+    res.sendFile(resolved, { dotfiles: 'allow', etag: false });
   } catch {
     res.status(404).end();
   }
