@@ -14,6 +14,8 @@ import {
   getLocalSshStatus,
   enableLocalSshServer,
   testPasswordlessSsh,
+  getCachedOpenSshZipPath,
+  ensureLocalOpenSshZip,
 } from './ssh-setup.mjs';
 import {
   isAllowedSyncFile,
@@ -376,6 +378,16 @@ export function createRemoteApiHandler({
         });
       }
 
+      if (pathname === '/agent/ssh/openssh-zip' && req.method === 'GET') {
+        const zipPath = await ensureLocalOpenSshZip();
+        if (!zipPath || !existsSync(zipPath)) {
+          return sendJson(res, 404, { error: 'OpenSSH 安装包暂未就绪' });
+        }
+        const buf = await fs.readFile(zipPath);
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': buf.length });
+        return res.end(buf);
+      }
+
       if (pathname === '/agent/ssh/setup' && req.method === 'POST') {
         if (!config.allowTerminal) {
           return sendJson(res, 403, { error: '远程节点未开启终端访问权限' });
@@ -386,6 +398,8 @@ export function createRemoteApiHandler({
           peerAliases: Array.isArray(body.peerAliases) ? body.peerAliases : [],
           peerHost: String(body.peerHost || '').trim(),
           peerUser: String(body.peerUser || '').trim(),
+          openSshZipUrl: String(body.openSshZipUrl || '').trim(),
+          openSshZipToken: String(body.openSshZipToken || '').trim(),
         });
         addLog('SSH-SETUP', result.alias?.primaryAlias || 'sshd', 200, req.socket?.remoteAddress);
         return sendJson(res, 200, result);

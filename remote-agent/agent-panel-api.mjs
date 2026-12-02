@@ -255,7 +255,7 @@ export function createPanelApiHandler({
         });
         if (getCachedSshStatus) await getCachedSshStatus(true);
 
-        // 3. Configure PEER PC: enable sshd + authorize local pubkey + write `Host <localAlias>`
+        // 3. Configure PEER PC: enable sshd (with P2P OpenSSH zip from this PC!) + authorize local pubkey + write `Host <localAlias>`
         const peerSetupRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/ssh/setup`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Agent-Token': peer.token },
@@ -264,8 +264,10 @@ export function createPanelApiHandler({
             peerAliases: localAliases,
             peerHost: localIp,
             peerUser: localStatus.username,
+            openSshZipUrl: `http://${localIp}:${config.port}/agent/ssh/openssh-zip`,
+            openSshZipToken: config.token,
           }),
-          signal: AbortSignal.timeout(190000),
+          signal: AbortSignal.timeout(120000),
         });
         const peerSetup = await peerSetupRes.json().catch(() => ({}));
         if (!peerSetupRes.ok || !peerSetup.ok) {

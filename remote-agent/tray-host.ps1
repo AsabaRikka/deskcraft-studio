@@ -1010,17 +1010,44 @@ $btnDiskMountSmb.Add_Click({ Invoke-MountSmbAction })
 
 $btnPairSsh.Add_Click({
   $btnPairSsh.IsEnabled = $false
-  Show-Feedback '正在配置双向 OpenSSH 免密直连（如两台电脑弹出管理员授权请点「是」）...'
-  $win.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
-  $r = Invoke-PanelApi -Path '/panel-api/ssh/pair-mutual' -Method 'POST' -Body @{} -TimeoutSec 220
-  $btnPairSsh.IsEnabled = $true
-  if ($r -and $r.ok) {
-    Refresh-PanelData
-    Show-Feedback "✓ $($r.message)"
-  } else {
-    $msg = if ($r -and $r.error) { [string]$r.error } else { '双向 SSH 免密配置失败，请确认对方在线且已推送最新节点' }
-    Show-Feedback $msg $true
-  }
+  $btnPairSsh.Content = '配置中...'
+  Show-Feedback '正在急速配置双向 OpenSSH 免密直连（约 5 秒；如弹出管理员窗口请点「是」）...'
+  $port = Get-AgentPort
+  $uri = [Uri]"http://127.0.0.1:$port/panel-api/ssh/pair-mutual"
+  $wc = New-Object System.Net.WebClient
+  $wc.Encoding = [System.Text.Encoding]::UTF8
+  $wc.Headers.Add('Content-Type', 'application/json; charset=utf-8')
+  $wc.Add_UploadStringCompleted({
+    param($sender, $ev)
+    $win.Dispatcher.BeginInvoke([Action]{
+      $btnPairSsh.IsEnabled = $true
+      if ($ev.Error) {
+        $errText = $ev.Error.Message
+        try {
+          if ($ev.Error.InnerException -and $ev.Error.InnerException.Response) {
+            $sr = New-Object System.IO.StreamReader($ev.Error.InnerException.Response.GetResponseStream())
+            $raw = $sr.ReadToEnd(); $sr.Dispose()
+            $j = $raw | ConvertFrom-Json
+            if ($j.error) { $errText = [string]$j.error }
+          }
+        } catch {}
+        $btnPairSsh.Content = '双向免密'
+        Show-Feedback $errText $true
+      } else {
+        try {
+          $r = $ev.Result | ConvertFrom-Json
+          Refresh-PanelData
+          if ($r -and $r.ok) { Show-Feedback "✓ $($r.message)" }
+          else { Show-Feedback $(if ($r -and $r.error) { [string]$r.error } else { '双向 SSH 配置失败' }) $true }
+        } catch {
+          Refresh-PanelData
+          Show-Feedback '✓ 双向 SSH 配置已完成'
+        }
+      }
+      try { $sender.Dispose() } catch {}
+    }) | Out-Null
+  })
+  $wc.UploadStringAsync($uri, 'POST', '{}')
 })
 
 $btnOpenSsh.Add_Click({

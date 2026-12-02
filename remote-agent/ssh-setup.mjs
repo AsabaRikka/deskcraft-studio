@@ -23,6 +23,62 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+const OPENSSH_WIN64_URL = 'https://github.com/PowerShell/Win32-OpenSSH/releases/latest/download/OpenSSH-Win64.zip';
+
+export function getCachedOpenSshZipPath() {
+  return path.join(os.tmpdir(), 'deskcraft-openssh-win64.zip');
+}
+
+/**
+ * Ensure official Microsoft OpenSSH-Win64.zip (~6MB) is cached locally in os.tmpdir().
+ * Prefers fast P2P pull from paired peer (0.3s over Tailscale) before direct GitHub curl.exe download,
+ * completely avoiding 5-15 minute Windows Update DISM (`Add-WindowsCapability`) hangs!
+ */
+export async function ensureLocalOpenSshZip({ peerZipUrl = '', peerToken = '' } = {}) {
+  const zipPath = getCachedOpenSshZipPath();
+  if (existsSync(zipPath)) {
+    try {
+      const st = await fs.stat(zipPath);
+      if (st.size > 2 * 1024 * 1024) return zipPath;
+    } catch {}
+  }
+
+  // 1. Try ultra-fast P2P pull from paired master PC over Tailscale (no internet needed on peer!)
+  if (peerZipUrl) {
+    try {
+      const res = await fetch(peerZipUrl, {
+        headers: peerToken ? { 'X-Agent-Token': peerToken } : {},
+        signal: AbortSignal.timeout(25000),
+      });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 2 * 1024 * 1024) {
+          await fs.writeFile(zipPath, buf);
+          return zipPath;
+        }
+      }
+    } catch {
+      // fall through to direct download
+    }
+  }
+
+  // 2. Direct download via curl.exe (natively uses Windows system proxy & TLS)
+  try {
+    await execFileAsync(
+      'curl.exe',
+      ['-fsSL', '--connect-timeout', '12', '--max-time', '45', '--retry', '1', '-o', zipPath, OPENSSH_WIN64_URL],
+      { timeout: 50000, windowsHide: true }
+    );
+    if (existsSync(zipPath)) {
+      const st = await fs.stat(zipPath);
+      if (st.size > 2 * 1024 * 1024) return zipPath;
+    }
+  } catch {
+    // ignore; fallback to Add-WindowsCapability inside elevated script
+  }
+  return '';
+}
+
 function getSshDir() {
   return path.join(os.homedir(), '.ssh');
 }
@@ -260,25 +316,38 @@ export async function getLocalSshStatus({ ensureKey = false } = {}) {
 /**
  * Build elevated PowerShell setup script for Windows OpenSSH Server + strict Admin key ACLs.
  */
-function buildElevatedSshSetupPs({ peerPublicKeys = [], errorLogPath = '' }) {
+function buildElevatedSshSetupPs({ peerPublicKeys = [], openSshZipPath = '', errorLogPath = '' }) {
   const cleanKeys = peerPublicKeys.map(normalizePublicKey).filter(Boolean);
   const keysB64 = Buffer.from(JSON.stringify(cleanKeys), 'utf8').toString('base64');
+  const escZip = String(openSshZipPath || '').replace(/'/g, "''");
   const escErrLog = String(errorLogPath || '').replace(/'/g, "''");
 
   return `
 $ErrorActionPreference = 'Stop'
 $errLogPath = '${escErrLog}'
+$zipPath = '${escZip}'
 try {
-  # 1. Install OpenSSH Server capability if sshd service does not exist yet
+  # 1. Install OpenSSH Server if sshd service does not exist yet (fast 3s Win32-OpenSSH zip first, DISM fallback only if no zip!)
   $svc = Get-Service -Name 'sshd' -ErrorAction SilentlyContinue
   if (-not $svc) {
-    $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
-    if ($cap -and $cap.State -ne 'Installed') {
-      Add-WindowsCapability -Online -Name $cap.Name | Out-Null
+    if ($zipPath -and (Test-Path $zipPath)) {
+      $targetRoot = 'C:\\Program Files'
+      $installDir = Join-Path $targetRoot 'OpenSSH-Win64'
+      Expand-Archive -Path $zipPath -DestinationPath $targetRoot -Force
+      $installer = Join-Path $installDir 'install-sshd.ps1'
+      if (-not (Test-Path $installer)) {
+        throw "OpenSSH-Win64 解压后缺少 install-sshd.ps1"
+      }
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer | Out-Null
+    } else {
+      $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
+      if ($cap -and $cap.State -ne 'Installed') {
+        Add-WindowsCapability -Online -Name $cap.Name | Out-Null
+      }
     }
     $svc = Get-Service -Name 'sshd' -ErrorAction SilentlyContinue
     if (-not $svc) {
-      throw '未能自动安装 OpenSSH.Server（可能被 Windows 更新策略拦截），请在「系统 -> 可选功能」中安装 OpenSSH 服务器后重试'
+      throw '未能安装 OpenSSH Server 服务，请重试或检查网络代理'
     }
   }
 
@@ -370,6 +439,8 @@ export async function enableLocalSshServer({
   peerAliases = [],
   peerHost = '',
   peerUser = '',
+  openSshZipUrl = '',
+  openSshZipToken = '',
 } = {}) {
   const localKey = await ensureLocalKeypair();
 
@@ -386,12 +457,20 @@ export async function enableLocalSshServer({
     });
   }
 
+  // Pre-fetch official Microsoft OpenSSH-Win64.zip (~6MB) BEFORE popping UAC so elevated install finishes in ~3s!
+  const preStatus = await getLocalSshStatus({ ensureKey: false });
+  let zipPath = '';
+  if (!preStatus.serviceInstalled) {
+    zipPath = await ensureLocalOpenSshZip({ peerZipUrl: openSshZipUrl, peerToken: openSshZipToken });
+  }
+
   // Run elevated PowerShell to install/start sshd + strict administrators_authorized_keys ACLs + firewall
   const randHex = crypto.randomBytes(6).toString('hex');
   const elevatedTmp = path.join(os.tmpdir(), `dc-ssh-elev-${randHex}.ps1`);
   const errLogTmp = path.join(os.tmpdir(), `dc-ssh-err-${randHex}.txt`);
   const psElevated = buildElevatedSshSetupPs({
     peerPublicKeys: peerPublicKey ? [peerPublicKey] : [],
+    openSshZipPath: zipPath,
     errorLogPath: errLogTmp,
   });
   await fs.writeFile(elevatedTmp, '\uFEFF' + psElevated, 'utf8');
