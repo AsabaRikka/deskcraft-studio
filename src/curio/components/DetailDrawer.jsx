@@ -617,7 +617,9 @@ export function DetailDrawer({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="block text-[12px] font-medium text-[#5A606B]">智能分类</label>
+                    <label className="block text-[12px] font-medium text-[#5A606B]">
+                      虚拟分类 <span className="text-[10.5px] font-normal text-emerald-700">（仅前端 · 不改浏览器）</span>
+                    </label>
                     <select
                       value={category}
                       onChange={(e) => {
@@ -635,7 +637,7 @@ export function DetailDrawer({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-[12px] font-medium text-[#5A606B]">来源与原目录</label>
+                    <label className="block text-[12px] font-medium text-[#5A606B]">浏览器真实文件夹（原目录）</label>
                     <div className="h-10 px-3 rounded-xl bg-[#FAFAFA] border border-black/[0.06] text-[12.5px] text-[#6B7280] flex items-center gap-1.5 truncate">
                       {bookmark.sources?.includes('chrome') && (
                         <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded bg-black/[0.06] text-[#111214] shrink-0">

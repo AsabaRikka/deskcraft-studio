@@ -14,6 +14,15 @@ import {
 import { todoManager } from './todo.js';
 import { workspaceStore } from './workspaceStore.js';
 import { getOrCaptureWebPreview } from './preview.js';
+import {
+  getBrowserBookmarkTree,
+  createRealBrowserFolder,
+  renameRealBrowserFolder,
+  deleteRealBrowserFolder,
+  moveRealBrowserBookmarks,
+  applyVirtualCategoriesToRealBrowser,
+  restoreBrowserBackup,
+} from './browserFolders.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1095,6 +1104,88 @@ app.post('/api/settings/test-ai', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(400).json({ ok: false, error: err?.message || '连接测试失败' });
+  }
+});
+
+// Real Browser Folder Management APIs (Direct Chrome / Edge folder tree editing!)
+app.get('/api/browser-folders/:browser/tree', async (req, res) => {
+  try {
+    const data = await getBrowserBookmarkTree(req.params.browser);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err?.message || '读取浏览器收藏夹目录失败' });
+  }
+});
+
+app.post('/api/browser-folders/:browser/create', async (req, res) => {
+  try {
+    const result = await createRealBrowserFolder(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '新建浏览器文件夹失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/rename', async (req, res) => {
+  try {
+    const result = await renameRealBrowserFolder(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '重命名浏览器文件夹失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/delete', async (req, res) => {
+  try {
+    const result = await deleteRealBrowserFolder(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '删除浏览器文件夹失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/move', async (req, res) => {
+  try {
+    const result = await moveRealBrowserBookmarks(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '移动浏览器书签失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/apply-virtual', async (req, res) => {
+  try {
+    const result = await applyVirtualCategoriesToRealBrowser(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '同步虚拟分类到浏览器失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/:browser/restore', async (req, res) => {
+  try {
+    const result = await restoreBrowserBackup(req.params.browser, req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '还原浏览器书签备份失败',
+      code: err?.code || 'ERROR',
+    });
   }
 });
 

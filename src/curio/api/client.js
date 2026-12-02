@@ -228,6 +228,46 @@ export const api = {
       body: JSON.stringify({ browser }),
     }),
 
+  // Real Browser Folder Management APIs (Direct Chrome / Edge folder operations)
+  getBrowserFolderTree: (browser) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/tree`),
+
+  createBrowserFolder: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/create`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  renameBrowserFolder: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/rename`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteBrowserFolder: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/delete`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  moveBrowserBookmarks: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/move`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyVirtualToBrowser: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/apply-virtual`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  restoreBrowserBackup: (browser, payload) =>
+    request(`/api/browser-folders/${encodeURIComponent(browser)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // Multi-Platform Connectors (Bilibili / Xiaohongshu / Douyin / Gemini / ChatGPT / MuseAI / Doubao)
   ingestPlatform: (payload) =>
     request('/api/connectors/ingest', {

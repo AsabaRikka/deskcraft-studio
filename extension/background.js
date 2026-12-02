@@ -90,6 +90,41 @@ async function applyOp(op) {
       if (node) {
         await chrome.bookmarks.remove(node.id);
       }
+    } else if (op.op === 'create_folder' && op.title) {
+      const parentId = op.parentId === 'bookmark_bar' ? '1' : op.parentId === 'other' ? '2' : String(op.parentId || '1');
+      const created = await chrome.bookmarks.create({ parentId, title: op.title });
+      resultingNodeId = created.id;
+    } else if (op.op === 'rename_folder' && op.nodeId && op.title) {
+      await chrome.bookmarks.update(String(op.nodeId), { title: op.title });
+      resultingNodeId = String(op.nodeId);
+    } else if (op.op === 'delete_folder' && op.nodeId) {
+      const targetId = String(op.nodeId);
+      if (op.moveChildrenToParent) {
+        const [folder] = await chrome.bookmarks.get(targetId);
+        const children = await chrome.bookmarks.getChildren(targetId);
+        if (folder?.parentId) {
+          for (const ch of children) {
+            await chrome.bookmarks.move(ch.id, { parentId: folder.parentId });
+          }
+        }
+        await chrome.bookmarks.remove(targetId);
+      } else {
+        await chrome.bookmarks.removeTree(targetId);
+      }
+    } else if (op.op === 'move_bookmarks' && Array.isArray(op.nodeIds) && op.targetFolderId) {
+      const destId =
+        op.targetFolderId === 'bookmark_bar'
+          ? '1'
+          : op.targetFolderId === 'other'
+            ? '2'
+            : String(op.targetFolderId);
+      for (const nid of op.nodeIds) {
+        try {
+          await chrome.bookmarks.move(String(nid), { parentId: destId });
+        } catch {
+          // ignore invalid id
+        }
+      }
     }
 
     await postJson('/api/sync/bridge/ack', {

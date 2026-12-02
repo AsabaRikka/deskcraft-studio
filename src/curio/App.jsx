@@ -9,11 +9,15 @@ import {
   Tag,
   CheckSquare,
   ArrowUpRight,
+  ShieldCheck,
+  Browsers,
+  Sparkle,
 } from '@phosphor-icons/react';
 import { api } from './api/client.js';
 import { Sidebar } from './components/Sidebar.jsx';
 import { TopBar } from './components/TopBar.jsx';
 import { MasonryGrid } from './components/MasonryGrid.jsx';
+import { RealBrowserFoldersPanel } from './components/RealBrowserFoldersPanel.jsx';
 import { DetailDrawer } from './components/DetailDrawer.jsx';
 import { AddBookmarkModal } from './components/AddBookmarkModal.jsx';
 import { ImportModal } from './components/ImportModal.jsx';
@@ -95,6 +99,8 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
     [onSwitchSuite, lastWorkspaceTool]
   );
   const [activeView, setActiveView] = useState('all'); // 'all' | 'favorites' | 'cleanup'
+  const [classifyMode, setClassifyMode] = useState('virtual'); // 'virtual' (Web-only) | 'real' (Direct Browser Folders)
+  const [realBrowser, setRealBrowser] = useState('chrome'); // 'chrome' | 'edge'
   const [activeSource, setActiveSource] = useState('all');
   const [activePlatform, setActivePlatform] = useState(null);
   const [activeCategory, setActiveCategory] = useState(null);
@@ -528,7 +534,7 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
     const res = await api.bulkUpdateBookmarks({ ids, category });
     await loadData(true);
     clearSelection();
-    showToast(`已将 ${res.updatedCount} 条移入「${category}」`);
+    showToast(`已将 ${res.updatedCount} 条归入虚拟分类「${category}」（不影响浏览器原收藏夹）`);
   };
 
   const handleBulkAddTag = async (tag) => {
@@ -821,6 +827,14 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
         onSelectHealth={setActiveHealth}
         aiEnabled={Boolean(settings.aiEnabled && settings.apiKey)}
         syncStatus={syncStatus}
+        classifyMode={classifyMode}
+        onSelectClassifyMode={setClassifyMode}
+        onOpenRealBrowser={(targetBrowser) => {
+          if (targetBrowser === 'chrome' || targetBrowser === 'edge') {
+            setRealBrowser(targetBrowser);
+          }
+          setClassifyMode('real');
+        }}
         onOpenSync={openSyncHub}
         onOpenSettings={() => setSettingsOpen(true)}
         onSwitchSuite={handleSuiteSwitch}
@@ -832,6 +846,7 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
           search={search}
           onSearchChange={(val) => {
             if (workspaceMode !== 'gallery') setWorkspaceMode('gallery');
+            if (classifyMode === 'real' && val.trim()) setClassifyMode('virtual');
             setSearch(val);
           }}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -896,7 +911,85 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
             />
           </main>
         ) : (
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-6 pb-24 max-w-[1680px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-5 pb-24 max-w-[1680px] w-full mx-auto">
+          {/* Virtual vs Real Classification Mode Switcher Bar */}
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white border border-black/[0.06] px-3.5 py-2.5 shadow-[0_1px_4px_rgba(17,18,20,0.03)]">
+            <div className="inline-flex items-center p-1 rounded-xl bg-[#F4F5F7] border border-black/[0.04]">
+              <button
+                type="button"
+                onClick={() => setClassifyMode('virtual')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all cursor-pointer ${
+                  classifyMode === 'virtual'
+                    ? 'bg-[#111214] text-white shadow-xs'
+                    : 'text-[#5A606B] hover:text-[#111214]'
+                }`}
+              >
+                <Sparkle size={14} weight={classifyMode === 'virtual' ? 'fill' : 'regular'} className={classifyMode === 'virtual' ? 'text-emerald-400' : 'text-emerald-600'} />
+                <span>虚拟分类</span>
+                <span
+                  className={`text-[10.5px] px-1.5 py-0.5 rounded-full font-medium ${
+                    classifyMode === 'virtual'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  仅前端 · 不改浏览器
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeSource === 'edge') setRealBrowser('edge');
+                  else if (activeSource === 'chrome') setRealBrowser('chrome');
+                  setClassifyMode('real');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all cursor-pointer ${
+                  classifyMode === 'real'
+                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    : 'text-[#5A606B] hover:text-[#111214]'
+                }`}
+              >
+                <Browsers size={14} weight={classifyMode === 'real' ? 'fill' : 'regular'} />
+                <span>真实分类</span>
+                <span
+                  className={`text-[10.5px] px-1.5 py-0.5 rounded-full font-medium ${
+                    classifyMode === 'real'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-blue-50 text-[#2563EB]'
+                  }`}
+                >
+                  直改 Chrome / Edge 收藏夹
+                </span>
+              </button>
+            </div>
+
+            {classifyMode === 'virtual' ? (
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-emerald-800 bg-emerald-50/80 border border-emerald-200/70 rounded-xl px-3 py-1.5">
+                <ShieldCheck size={15} weight="fill" className="text-emerald-600 shrink-0" />
+                <span>
+                  当前为<strong>虚拟分类模式</strong>：分组、标签与 AI 整理仅保存在 Web 前端，绝不修改浏览器原有收藏夹文件夹结构
+                </span>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 text-[12px] text-blue-900 bg-blue-50/85 border border-blue-200/80 rounded-xl px-3 py-1.5">
+                <Browsers size={15} weight="fill" className="text-[#2563EB] shrink-0" />
+                <span>
+                  当前为<strong>真实分类模式</strong>：直接操作浏览器真实文件夹（新建 / 重命名 / 删除 / 拖拽移动），每次修改前自动备份可一键还原
+                </span>
+              </div>
+            )}
+          </div>
+
+          {classifyMode === 'real' ? (
+            <RealBrowserFoldersPanel
+              initialBrowser={realBrowser}
+              onBrowserChange={setRealBrowser}
+              onChanged={() => loadData(true)}
+              onOpenSync={openSyncHub}
+              showToast={showToast}
+            />
+          ) : (
+          <>
           {/* Gallery Sub-header */}
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
             <div className="flex items-baseline gap-3 flex-wrap">
@@ -1112,6 +1205,8 @@ export default function App({ sectionMode, onSwitchSuite } = {}) {
               onQuickAddTodo={(bm) => handleAddBookmarksToTodo([bm.id])}
               checkingId={checkingId}
             />
+          )}
+          </>
           )}
         </main>
         )}

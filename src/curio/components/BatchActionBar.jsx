@@ -118,7 +118,7 @@ export function BatchActionBar({
               }`}
             >
               <FolderSimple size={14} />
-              <span>改分类</span>
+              <span>改虚拟分类</span>
             </button>
 
             <button

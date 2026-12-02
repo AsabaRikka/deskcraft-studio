@@ -44,6 +44,9 @@ export function Sidebar({
   onSelectHealth,
   aiEnabled,
   syncStatus,
+  classifyMode,
+  onSelectClassifyMode,
+  onOpenRealBrowser,
   onOpenSync,
   onOpenSettings,
   onSwitchSuite,
@@ -71,7 +74,10 @@ export function Sidebar({
       isActive ? 'bg-white/15 text-white/90' : 'text-[#8E95A2]'
     }`;
 
+  const isVirtual = classifyMode !== 'real';
+
   const isAllClean =
+    isVirtual &&
     activeView === 'all' &&
     activeSource === 'all' &&
     !activePlatform &&
@@ -80,6 +86,7 @@ export function Sidebar({
 
   const resetAllFilters = () => {
     onSelectWorkspace('gallery');
+    onSelectClassifyMode?.('virtual');
     onSelectView('all');
     onSelectSource('all');
     onSelectPlatform(null);
@@ -241,6 +248,7 @@ export function Sidebar({
             type="button"
             onClick={() => {
               enterGallery();
+              onSelectClassifyMode?.('virtual');
               onSelectView('favorites');
               onSelectSource('all');
               onSelectPlatform(null);
@@ -248,16 +256,16 @@ export function Sidebar({
               onSelectHealth('all');
               onClose?.();
             }}
-            className={navItemClass(workspaceMode === 'gallery' && activeView === 'favorites')}
+            className={navItemClass(workspaceMode === 'gallery' && isVirtual && activeView === 'favorites')}
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <Star
                 size={16}
-                weight={workspaceMode === 'gallery' && activeView === 'favorites' ? 'fill' : 'regular'}
+                weight={workspaceMode === 'gallery' && isVirtual && activeView === 'favorites' ? 'fill' : 'regular'}
               />
               <span className="truncate">星标精选</span>
             </span>
-            <span className={countClass(workspaceMode === 'gallery' && activeView === 'favorites')}>
+            <span className={countClass(workspaceMode === 'gallery' && isVirtual && activeView === 'favorites')}>
               {stats?.favorites ?? 0}
             </span>
           </button>
@@ -267,6 +275,7 @@ export function Sidebar({
               type="button"
               onClick={() => {
                 enterGallery();
+                onSelectClassifyMode?.('virtual');
                 onSelectView('cleanup');
                 onSelectSource('all');
                 onSelectPlatform(null);
@@ -274,13 +283,13 @@ export function Sidebar({
                 onSelectHealth('all');
                 onClose?.();
               }}
-              className={navItemClass(workspaceMode === 'gallery' && activeView === 'cleanup')}
+              className={navItemClass(workspaceMode === 'gallery' && isVirtual && activeView === 'cleanup')}
             >
               <span className="flex items-center gap-2.5 min-w-0">
-                <Broom size={16} className={activeView === 'cleanup' ? 'text-white' : 'text-amber-600'} />
+                <Broom size={16} className={isVirtual && activeView === 'cleanup' ? 'text-white' : 'text-amber-600'} />
                 <span className="truncate">原平台待清理</span>
               </span>
-              <span className={countClass(workspaceMode === 'gallery' && activeView === 'cleanup')}>
+              <span className={countClass(workspaceMode === 'gallery' && isVirtual && activeView === 'cleanup')}>
                 {stats.needsCleanup}
               </span>
             </button>
@@ -292,7 +301,7 @@ export function Sidebar({
           <div className="px-3 mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-medium text-[#8E95A2] tracking-[0.04em] flex items-center gap-1.5">
               <Browsers size={12} weight="bold" />
-              浏览器收藏夹
+              真实浏览器收藏夹
             </span>
             <button
               type="button"
@@ -306,6 +315,24 @@ export function Sidebar({
             </button>
           </div>
           <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                enterGallery();
+                onOpenRealBrowser?.(activeSource === 'edge' ? 'edge' : 'chrome');
+                onClose?.();
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 mb-1 rounded-xl text-[12.5px] font-semibold transition-all cursor-pointer border ${
+                workspaceMode === 'gallery' && classifyMode === 'real'
+                  ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-xs'
+                  : 'bg-blue-50/70 text-[#1D4ED8] border-blue-200/70 hover:bg-blue-100/70'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <FolderSimple size={15} weight="duotone" />
+                <span className="truncate">真实分类整理（直改浏览器）</span>
+              </span>
+            </button>
             {[
               {
                 key: 'chrome',
@@ -329,13 +356,19 @@ export function Sidebar({
                 connected: false,
               },
             ].map((item) => {
-              const isActive = activeSource === item.key && !activePlatform;
+              const isActive = isVirtual && activeSource === item.key && !activePlatform;
               return (
                 <button
                   key={item.key}
                   type="button"
                   onClick={() => {
                     enterGallery();
+                    if (!isVirtual && (item.key === 'chrome' || item.key === 'edge')) {
+                      onOpenRealBrowser?.(item.key);
+                      onClose?.();
+                      return;
+                    }
+                    onSelectClassifyMode?.('virtual');
                     onSelectView('all');
                     onSelectPlatform(null);
                     onSelectSource(isActive ? 'all' : item.key);
@@ -386,7 +419,7 @@ export function Sidebar({
           </div>
           <div className="space-y-0.5">
             {MEDIA_PLATFORMS.map((p) => {
-              const isActive = activePlatform === p.id;
+              const isActive = isVirtual && activePlatform === p.id;
               const count = stats?.byPlatform?.[p.id] || 0;
               return (
                 <button
@@ -394,6 +427,7 @@ export function Sidebar({
                   type="button"
                   onClick={() => {
                     enterGallery();
+                    onSelectClassifyMode?.('virtual');
                     onSelectView('all');
                     onSelectSource('all');
                     onSelectPlatform(isActive ? null : p.id);
@@ -432,7 +466,7 @@ export function Sidebar({
           </div>
           <div className="space-y-0.5">
             {CHAT_PLATFORMS.map((p) => {
-              const isActive = activePlatform === p.id;
+              const isActive = isVirtual && activePlatform === p.id;
               const count = stats?.byPlatform?.[p.id] || 0;
               return (
                 <button
@@ -440,6 +474,7 @@ export function Sidebar({
                   type="button"
                   onClick={() => {
                     enterGallery();
+                    onSelectClassifyMode?.('virtual');
                     onSelectView('all');
                     onSelectSource('all');
                     onSelectPlatform(isActive ? null : p.id);
@@ -458,17 +493,20 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* Smart Categories */}
+        {/* Virtual Smart Categories (Web-Only, Never Modifies Browser Folders!) */}
         <div>
           <div className="px-3 mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-medium text-[#8E95A2] tracking-[0.04em] flex items-center gap-1.5">
-              <Sparkle size={12} weight="fill" className="text-[#2563EB]" />
-              智能分类
+              <Sparkle size={12} weight="fill" className="text-emerald-600" />
+              虚拟分类
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 font-medium">
+              不改浏览器
             </span>
           </div>
           <div className="space-y-0.5">
             {categories.map((cat) => {
-              const isActive = activeCategory === cat;
+              const isActive = classifyMode === 'virtual' && activeCategory === cat;
               const count = stats?.byCategory?.[cat] || 0;
               return (
                 <button
@@ -476,6 +514,7 @@ export function Sidebar({
                   type="button"
                   onClick={() => {
                     enterGallery();
+                    onSelectClassifyMode?.('virtual');
                     onSelectView('all');
                     onSelectCategory(isActive ? null : cat);
                     onClose?.();
@@ -495,17 +534,19 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => {
+                  enterGallery();
+                  onSelectClassifyMode?.('virtual');
                   onSelectView('all');
-                  onSelectCategory(activeCategory === '未分类' ? null : '未分类');
+                  onSelectCategory(isVirtual && activeCategory === '未分类' ? null : '未分类');
                   onClose?.();
                 }}
-                className={navItemClass(activeCategory === '未分类')}
+                className={navItemClass(isVirtual && activeCategory === '未分类')}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <FolderSimple size={15} />
                   <span className="truncate">未分类</span>
                 </span>
-                <span className={countClass(activeCategory === '未分类')}>
+                <span className={countClass(isVirtual && activeCategory === '未分类')}>
                   {stats?.byCategory?.['未分类'] || 0}
                 </span>
               </button>
@@ -528,13 +569,14 @@ export function Sidebar({
               { key: 'dead', label: '失效 / 超时', count: deadTotal, dot: 'bg-rose-500' },
               { key: 'unchecked', label: '待检测', count: stats?.byHealth?.unchecked || 0, dot: 'bg-zinc-300' },
             ].map(({ key, label, count, dot }) => {
-              const isActive = activeHealth === key;
+              const isActive = isVirtual && activeHealth === key;
               return (
                 <button
                   key={key}
                   type="button"
                   onClick={() => {
                     enterGallery();
+                    onSelectClassifyMode?.('virtual');
                     onSelectView('all');
                     onSelectHealth(isActive ? 'all' : key);
                     onClose?.();
