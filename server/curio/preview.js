@@ -6,14 +6,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import * as cheerio from 'cheerio';
+import { cdpPool, findLocalChromiumBinary } from './cdpScreenshot.js';
 
-const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PREVIEW_DIR = path.resolve(__dirname, '../../data/previews');
 
@@ -35,28 +32,6 @@ const MIME_BY_EXT = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
 };
-
-let cachedBrowserBin = undefined;
-function findLocalChromiumBinary() {
-  if (cachedBrowserBin !== undefined) return cachedBrowserBin;
-  const candidates = [
-    process.env.CHROME_PATH,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    path.join(process.env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe'),
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-
-  for (const bin of candidates) {
-    if (existsSync(bin)) {
-      cachedBrowserBin = bin;
-      return bin;
-    }
-  }
-  cachedBrowserBin = null;
-  return null;
-}
 
 function hashUrl(url) {
   return crypto.createHash('sha1').update(String(url || '').trim()).digest('hex').slice(0, 20);
@@ -181,11 +156,13 @@ async function tryFastOgPreview(rawUrl, key) {
     if (hit) return { ...hit, aspectHint: 'landscape' };
   }
 
-  // Skip HTML OG probing for localhost (always screenshot live page!)
-  if (isLocalhostUrl(rawUrl)) return null;
+  // Skip slow HTML OG probing for localhost or login-walled SPAs (CDP screenshot is faster & cleaner!)
+  if (isLocalhostUrl(rawUrl) || /(feishu\.cn|larksuite\.com|notion\.so|space\.bilibili\.com)/i.test(u.hostname)) {
+    return null;
+  }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2800);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const res = await fetch(rawUrl, {
       redirect: 'follow',
@@ -287,28 +264,6 @@ async function resolveReachableLocalUrl(rawUrl) {
   return null;
 }
 
-// Concurrency limiter for headless Chrome screenshots (max 3 concurrent captures)
-let activeScreenshots = 0;
-const screenshotQueue = [];
-function scheduleScreenshot(taskFn) {
-  return new Promise((resolve, reject) => {
-    const run = async () => {
-      activeScreenshots += 1;
-      try {
-        resolve(await taskFn());
-      } catch (err) {
-        reject(err);
-      } finally {
-        activeScreenshots -= 1;
-        const next = screenshotQueue.shift();
-        if (next) next();
-      }
-    };
-    if (activeScreenshots < 3) run();
-    else screenshotQueue.push(run);
-  });
-}
-
 async function captureHeadlessScreenshot(rawUrl, key) {
   const browserBin = findLocalChromiumBinary();
   if (!browserBin) return null;
@@ -320,61 +275,31 @@ async function captureHeadlessScreenshot(rawUrl, key) {
     captureUrl = reachable;
   }
 
-  return scheduleScreenshot(async () => {
+  const vp = pickViewportForUrl(rawUrl);
+  try {
+    const buf = await cdpPool.captureJpegBuffer(captureUrl, {
+      width: vp.width,
+      height: vp.height,
+      maxWaitMs: 4600,
+    });
+    if (!buf || buf.length < 3000) return null;
+
     await ensurePreviewDir();
-    const vp = pickViewportForUrl(rawUrl);
-    const tmpProfile = path.join(os.tmpdir(), `curio-shot-${crypto.randomBytes(5).toString('hex')}`);
-    const outPath = path.join(PREVIEW_DIR, `${key}.png`);
-    const tmpOut = path.join(PREVIEW_DIR, `${key}.tmp.png`);
-
-    try {
-      await execFileAsync(
-        browserBin,
-        [
-          '--headless=new',
-          '--disable-gpu',
-          '--no-sandbox',
-          '--disable-dev-shm-usage',
-          '--hide-scrollbars',
-          '--mute-audio',
-          '--disable-background-networking',
-          '--disable-default-apps',
-          '--disable-extensions',
-          '--disable-sync',
-          '--no-first-run',
-          `--user-data-dir=${tmpProfile}`,
-          `--window-size=${vp.width},${vp.height}`,
-          '--virtual-time-budget=1800',
-          `--screenshot=${tmpOut}`,
-          captureUrl,
-        ],
-        { timeout: 14000, windowsHide: true }
-      );
-
-      if (existsSync(tmpOut)) {
-        const st = await fs.stat(tmpOut);
-        if (st.size > 4000) {
-          await removeCachedFiles(key);
-          await fs.rename(tmpOut, outPath);
-          const finalStat = await fs.stat(outPath);
-          return {
-            filePath: outPath,
-            mime: 'image/png',
-            size: finalStat.size,
-            mtimeMs: finalStat.mtimeMs,
-            aspectHint: vp.aspectHint,
-            source: 'screenshot',
-          };
-        }
-      }
-    } catch {
-      // Screenshot timed out or target blocked
-    } finally {
-      await fs.unlink(tmpOut).catch(() => {});
-      await fs.rm(tmpProfile, { recursive: true, force: true }).catch(() => {});
-    }
+    await removeCachedFiles(key);
+    const outPath = path.join(PREVIEW_DIR, `${key}.jpg`);
+    await fs.writeFile(outPath, buf);
+    const finalStat = await fs.stat(outPath);
+    return {
+      filePath: outPath,
+      mime: 'image/jpeg',
+      size: finalStat.size,
+      mtimeMs: finalStat.mtimeMs,
+      aspectHint: vp.aspectHint,
+      source: 'screenshot',
+    };
+  } catch {
     return null;
-  });
+  }
 }
 
 const inFlight = new Map();

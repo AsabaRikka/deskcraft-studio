@@ -14,6 +14,15 @@ import {
 } from '@phosphor-icons/react';
 import { getHealthMeta, getImageProxyUrl, pickEditorialBg } from './healthMeta.js';
 import { getPlatformMeta, needsProxyForImage } from './platformMeta.js';
+import { acquirePreviewSlot } from '../utils/previewQueue.js';
+
+function isLocalhostLike(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(url || '');
+}
+
+function isLoginWalledDomain(url) {
+  return /(feishu\.cn|larksuite\.com|notion\.so|accounts\.google|login\.)/i.test(url || '');
+}
 
 function inferWaterfallAspect(bookmark) {
   if (bookmark.aspectHint) return bookmark.aspectHint;
@@ -50,8 +59,10 @@ export const BookmarkCard = memo(function BookmarkCard({
   const canAutoPreview = !isChat && /^https?:\/\//i.test(bookmark.url || '');
 
   const [inView, setInView] = useState(Boolean(bookmark.coverImage));
+  const [slotReady, setSlotReady] = useState(Boolean(bookmark.coverImage));
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [liveIframe, setLiveIframe] = useState(false);
+  const releaseSlotRef = useRef(null);
 
   const initialStage = useMemo(() => {
     if (bookmark.coverImage) {
@@ -82,11 +93,44 @@ export const BookmarkCard = memo(function BookmarkCard({
           io.disconnect();
         }
       },
-      { rootMargin: '280px 0px' }
+      { rootMargin: '360px 0px' }
     );
     io.observe(el);
     return () => io.disconnect();
   }, [inView, canAutoPreview]);
+
+  // Limit simultaneous /api/curio/preview requests to 4 so HTTP/1.1 sockets never jam!
+  useEffect(() => {
+    if (imgStage !== 'preview' || !inView) return;
+    if (bookmark.coverImage?.startsWith('/api/') && refreshNonce === 0) {
+      setSlotReady(true);
+      return;
+    }
+    let active = true;
+    const cancel = acquirePreviewSlot((release) => {
+      if (!active) {
+        release();
+        return;
+      }
+      releaseSlotRef.current = release;
+      setSlotReady(true);
+    });
+    return () => {
+      active = false;
+      cancel();
+      if (releaseSlotRef.current) {
+        releaseSlotRef.current();
+        releaseSlotRef.current = null;
+      }
+    };
+  }, [imgStage, inView, bookmark.coverImage, refreshNonce]);
+
+  const finishSlot = () => {
+    if (releaseSlotRef.current) {
+      releaseSlotRef.current();
+      releaseSlotRef.current = null;
+    }
+  };
 
   const health = getHealthMeta(bookmark.healthStatus);
   const isChecking = checkingId === bookmark.id;
@@ -109,11 +153,12 @@ export const BookmarkCard = memo(function BookmarkCard({
   const imgSrc = useMemo(() => {
     if (imgStage === 'direct') return bookmark.coverImage;
     if (imgStage === 'proxy') return getImageProxyUrl(bookmark.coverImage);
-    if (imgStage === 'preview' && inView) return previewUrl;
+    if (imgStage === 'preview' && inView && slotReady) return previewUrl;
     return '';
-  }, [imgStage, bookmark.coverImage, inView, previewUrl]);
+  }, [imgStage, bookmark.coverImage, inView, slotReady, previewUrl]);
 
   const handleImgError = () => {
+    finishSlot();
     if (imgStage === 'direct' && bookmark.coverImage && !bookmark.coverImage.startsWith('/api/')) {
       setImgStage('proxy');
     } else if (imgStage === 'proxy' && canAutoPreview) {
@@ -126,8 +171,10 @@ export const BookmarkCard = memo(function BookmarkCard({
 
   const handleRefreshPreview = (e) => {
     e.stopPropagation();
+    finishSlot();
     setLiveIframe(false);
     setImgLoaded(false);
+    setSlotReady(false);
     setInView(true);
     setImgStage('preview');
     setRefreshNonce(Date.now());
@@ -257,9 +304,11 @@ export const BookmarkCard = memo(function BookmarkCard({
               <img
                 src={imgSrc}
                 alt={bookmark.title}
-                loading="lazy"
                 decoding="async"
-                onLoad={() => setImgLoaded(true)}
+                onLoad={() => {
+                  finishSlot();
+                  setImgLoaded(true);
+                }}
                 onError={handleImgError}
                 className={`w-full h-auto ${maxImgHeightClass} object-cover object-top block transition-all duration-300 ease-out group-hover:scale-[1.02] ${
                   imgLoaded ? 'opacity-100' : 'opacity-0'
@@ -305,28 +354,52 @@ export const BookmarkCard = memo(function BookmarkCard({
           <div className="text-[11px] text-[#6B7280] truncate">{bookmark.collectionName || 'AI 对话知识存档'}</div>
         </div>
       ) : (
-        /* Graceful fallback when target page is offline / unreachable */
-        <div className={`relative px-4 pt-3.5 pb-3 bg-gradient-to-br ${pickEditorialBg(bookmark.domain || bookmark.id)} border-b border-black/[0.04]`}>
-          <div className={`flex items-center gap-1.5 mb-2.5 pr-10 transition-[padding] duration-150 ${selected || selectionMode ? 'pl-6' : 'group-hover:pl-6'}`}>
-            {platformMeta && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${platformMeta.badgeClass}`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${platformMeta.dotClass}`} />
-                {platformMeta.label}
+        /* Graceful Mini-Browser fallback when target page is offline / local service stopped */
+        <div className={`relative bg-gradient-to-br ${pickEditorialBg(bookmark.domain || bookmark.id)} border-b border-black/[0.05] overflow-hidden`}>
+          <div className="h-6 px-2.5 bg-white/75 border-b border-black/[0.05] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 min-w-0 pl-0 group-hover:pl-6 transition-[padding] duration-150">
+              <span className="w-1.5 h-1.5 rounded-full bg-black/15 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-black/15 shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-black/15 shrink-0" />
+              <span className="ml-1 text-[10px] font-mono text-[#78808F] truncate">
+                {bookmark.siteName || bookmark.domain}
               </span>
-            )}
-            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium border tabular-nums ${health.badgeClass}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${health.dotClass} ${isChecking ? 'animate-ping' : ''}`} />
-              <span>{healthPillText}</span>
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-[11px] font-mono uppercase tracking-[0.05em] text-[#78808F] truncate">
-              {bookmark.siteName || bookmark.domain}
             </div>
             {(bookmark.collectionName || bookmark.originalFolder) && (
-              <div className="text-[10.5px] text-[#8E95A2] truncate max-w-[55%]">
+              <span className="text-[10px] text-[#8E95A2] truncate max-w-[42%]">
                 {bookmark.collectionName || bookmark.originalFolder}
-              </div>
+              </span>
+            )}
+          </div>
+          <div className="px-4 py-3.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              {platformMeta && (
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${platformMeta.badgeClass}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${platformMeta.dotClass}`} />
+                  {platformMeta.label}
+                </span>
+              )}
+              <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium border tabular-nums ${health.badgeClass}`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${health.dotClass} ${isChecking ? 'animate-ping' : ''}`} />
+                <span>{healthPillText}</span>
+              </span>
+              <span className="text-[11px] text-[#6B7280] truncate">
+                {isLocalhostLike(bookmark.url)
+                  ? '本地端口未启动'
+                  : isLoginWalledDomain(bookmark.url)
+                    ? '私密文档需登录预览'
+                    : '暂无预览截图'}
+              </span>
+            </div>
+            {canAutoPreview && (
+              <button
+                type="button"
+                onClick={handleRefreshPreview}
+                className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/90 hover:bg-white border border-black/[0.08] text-[#3F444E] hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Camera size={11} weight="bold" />
+                <span>重抓</span>
+              </button>
             )}
           </div>
         </div>
