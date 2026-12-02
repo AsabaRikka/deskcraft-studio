@@ -158,6 +158,31 @@ export function RemoteTerminalModal({
     setRunning(false);
   }
 
+  async function handlePairMutualSsh() {
+    if (!activeHost) return;
+    appendLine('sys', `正在为本机与 ${activeHost.name} 配置双向 OpenSSH 免密直连（如弹出管理员授权请点「是」）...`);
+    try {
+      const res = await api.pairRemoteSshMutual(activeHost.id);
+      appendLine('sys', `✓ ${res.message}`);
+      onNotify('双向 SSH 免密已打通', res.message, 'success');
+    } catch (err) {
+      const msg = (err as Error).message;
+      appendLine('stderr', `双向 SSH 配置失败：${msg}`);
+      onNotify('双向 SSH 配置失败', msg, 'error');
+    }
+  }
+
+  async function handleOpenNativeSsh() {
+    if (!activeHost) return;
+    try {
+      const res = await api.openRemoteSshTerminal(activeHost.id);
+      appendLine('sys', `✓ ${res.message}`);
+      onNotify('已打开本地交互式终端', res.command, 'success');
+    } catch (err) {
+      onNotify('打开交互终端失败', (err as Error).message, 'error');
+    }
+  }
+
   async function handlePushLocalClip() {
     if (!activeHost) return;
     try {
@@ -236,6 +261,21 @@ export function RemoteTerminalModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={handlePairMutualSsh}
+              title="一键开启双向 OpenSSH 免密直连（双方均可直接 ssh 别名免密登录）"
+              className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/25 text-[11.5px] font-medium text-sky-200 flex items-center gap-1 cursor-pointer"
+            >
+              <span>双向免密 SSH</span>
+            </button>
+            <button
+              onClick={handleOpenNativeSsh}
+              title="直接弹出 Windows Terminal / PowerShell 完整交互式 SSH 窗口"
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-[11.5px] font-medium text-emerald-200 flex items-center gap-1 cursor-pointer"
+            >
+              <TerminalWindow size={13} className="text-emerald-400" />
+              <span>开原生终端</span>
+            </button>
             <button
               onClick={handlePushLocalClip}
               title="将本机当前剪贴板文字发送到对方电脑"

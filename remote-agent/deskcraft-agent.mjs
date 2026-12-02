@@ -14,6 +14,7 @@ import { renderPanelHtml } from './panel-html.mjs';
 import { createClipboardBridge } from './clipboard-sync.mjs';
 import { createWebDavHandler } from './webdav.mjs';
 import { SMB_USERNAME, getLocalSmbShares } from './smb-mount.mjs';
+import { getLocalSshStatus } from './ssh-setup.mjs';
 import { checkAndPullFromMaster } from './deploy-sync.mjs';
 import {
   getSystemPathsAndDrives,
@@ -118,6 +119,27 @@ async function getCachedSmbStatus(force = false) {
   return cachedSmbStatus;
 }
 
+let cachedSshStatus = { ready: false, serviceRunning: false, port22Open: false, hasKeypair: false, aliases: [] };
+let cachedSshStatusAt = 0;
+let sshRefreshPromise = null;
+function refreshSshStatusBackground() {
+  if (sshRefreshPromise) return sshRefreshPromise;
+  sshRefreshPromise = getLocalSshStatus({ ensureKey: false })
+    .then((res) => {
+      cachedSshStatus = res;
+      cachedSshStatusAt = Date.now();
+      return res;
+    })
+    .catch(() => cachedSshStatus)
+    .finally(() => { sshRefreshPromise = null; });
+  return sshRefreshPromise;
+}
+async function getCachedSshStatus(force = false) {
+  if (force) return refreshSshStatusBackground();
+  if (Date.now() - cachedSshStatusAt > 30000) refreshSshStatusBackground();
+  return cachedSshStatus;
+}
+
 let cachedAutoStart = null;
 async function getCachedAutoStart(force = false) {
   if (!force && cachedAutoStart !== null) return cachedAutoStart;
@@ -140,6 +162,7 @@ const handlePanelApi = createPanelApiHandler({
   getConfig,
   updateConfig,
   getCachedSmbStatus,
+  getCachedSshStatus,
   getCachedAutoStart,
   setCachedAutoStart: (v) => { cachedAutoStart = v; },
   clipboardBridge,
@@ -218,6 +241,7 @@ function startHttpListener(retryCount = 0) {
   server.listen(config.port, config.bindHost, () => {
     clipboardBridge.start();
     getCachedSmbStatus(true).catch(() => {});
+    getCachedSshStatus(true).catch(() => {});
     getCachedAutoStart(true).catch(() => {});
     getSystemPathsAndDrives().catch(() => {});
     console.log(`[DeskCraft Remote Agent] "${config.nodeName}" listening on http://${config.bindHost}:${config.port}`);

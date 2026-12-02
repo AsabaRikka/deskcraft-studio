@@ -114,6 +114,29 @@ export const api = {
     });
   },
 
+  pairRemoteSshMutual(id: string) {
+    return request<{
+      ok: boolean;
+      message: string;
+      peerAlias?: string;
+      localAlias?: string;
+    }>(`/api/remotes/${encodeURIComponent(id)}/ssh-mutual`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
+  openRemoteSshTerminal(id: string) {
+    return request<{
+      ok: boolean;
+      command: string;
+      message: string;
+    }>(`/api/remotes/${encodeURIComponent(id)}/ssh-open`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
   addWorkspace(payload: {
     folderPath: string;
     name?: string;

@@ -11,6 +11,11 @@ import {
   mountPeerSmbDrives,
 } from './smb-mount.mjs';
 import {
+  getLocalSshStatus,
+  enableLocalSshServer,
+  testPasswordlessSsh,
+} from './ssh-setup.mjs';
+import {
   isAllowedSyncFile,
   buildBundleManifest,
   renderBootstrapPs1,
@@ -354,6 +359,46 @@ export function createRemoteApiHandler({
         await fs.rename(body.itemPath, nextPath);
         addLog('POST', '/agent/rename', 200, req.socket?.remoteAddress);
         return sendJson(res, 200, { path: nextPath, name: clean });
+      }
+
+      if (pathname === '/agent/ssh/status' && req.method === 'GET') {
+        if (!config.allowTerminal) {
+          return sendJson(res, 403, { error: '远程节点未开启终端访问权限' });
+        }
+        const ensureKey = urlObj.searchParams.get('ensureKey') !== '0';
+        const status = await getLocalSshStatus({ ensureKey });
+        const netInfo = getNetworkAddresses();
+        return sendJson(res, 200, {
+          ok: true,
+          nodeName: config.nodeName,
+          tailscaleIp: netInfo.tailscale[0]?.ip || netInfo.lan[0]?.ip || netInfo.hostname,
+          ...status,
+        });
+      }
+
+      if (pathname === '/agent/ssh/setup' && req.method === 'POST') {
+        if (!config.allowTerminal) {
+          return sendJson(res, 403, { error: '远程节点未开启终端访问权限' });
+        }
+        const body = await readJsonBody(req);
+        const result = await enableLocalSshServer({
+          peerPublicKey: String(body.peerPublicKey || '').trim(),
+          peerAliases: Array.isArray(body.peerAliases) ? body.peerAliases : [],
+          peerHost: String(body.peerHost || '').trim(),
+          peerUser: String(body.peerUser || '').trim(),
+        });
+        addLog('SSH-SETUP', result.alias?.primaryAlias || 'sshd', 200, req.socket?.remoteAddress);
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/agent/ssh/test' && req.method === 'POST') {
+        if (!config.allowTerminal) {
+          return sendJson(res, 403, { error: '远程节点未开启终端访问权限' });
+        }
+        const body = await readJsonBody(req);
+        const target = String(body.target || '').trim();
+        const result = await testPasswordlessSsh(target);
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       return sendJson(res, 404, { error: 'Not Found' });

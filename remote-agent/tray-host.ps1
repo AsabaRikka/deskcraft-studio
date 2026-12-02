@@ -145,7 +145,7 @@ Start-Sleep -Milliseconds 850
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="拾境 DeskCraft 远程协同节点"
-        Width="448" Height="504"
+        Width="448" Height="556"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         FontFamily="Microsoft YaHei UI">
@@ -455,7 +455,35 @@ Start-Sleep -Milliseconds 850
               </Grid>
             </Border>
 
-            <!-- Row 3: Seamless Bidirectional Clipboard -->
+            <!-- Row 3: Bidirectional Passwordless Interactive SSH Terminal -->
+            <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" Margin="0,0,0,7" ClipToBounds="True">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="3"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="12,9,10,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="✦" Foreground="#0284C7" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="双向 SSH 交互终端" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock x:Name="txtSshState" Grid.Column="1" Text="未开启" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                  <Button x:Name="btnPairSsh" Grid.Column="2" Style="{StaticResource SoftBlueBtn}" Padding="8,3.5" FontSize="11" Content="双向免密" Margin="0,0,5,0"/>
+                  <Button x:Name="btnOpenSsh" Grid.Column="3" Style="{StaticResource MiniPillBtn}" Padding="8,3.5" FontSize="11" Content="开终端"/>
+                </Grid>
+                <Border Grid.Row="1" Background="#F1F5F9">
+                  <Border x:Name="barSsh" Background="#22C55E" HorizontalAlignment="Left" Width="0"/>
+                </Border>
+              </Grid>
+            </Border>
+
+            <!-- Row 4: Seamless Bidirectional Clipboard -->
             <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" Margin="0,0,0,7" ClipToBounds="True">
               <Grid>
                 <Grid.RowDefinitions>
@@ -673,6 +701,10 @@ $btnEnableSmb   = $win.FindName('btnEnableSmb')
 $barSmb         = $win.FindName('barSmb')
 $txtMountHint   = $win.FindName('txtMountHint')
 $btnMountSmb    = $win.FindName('btnMountSmb')
+$txtSshState    = $win.FindName('txtSshState')
+$btnPairSsh     = $win.FindName('btnPairSsh')
+$btnOpenSsh     = $win.FindName('btnOpenSsh')
+$barSsh         = $win.FindName('barSsh')
 $txtPeerSummary = $win.FindName('txtPeerSummary')
 $chkClip        = $win.FindName('chkClip')
 $barClip        = $win.FindName('barClip')
@@ -861,6 +893,20 @@ function Refresh-PanelData {
     $barSmb.Width = 48
   }
 
+  $sshReady = ($st.sshStatus -and $st.sshStatus.ready)
+  if ($sshReady) {
+    $aliasLabel = if ($st.sshStatus.aliases -and $st.sshStatus.aliases.Count -gt 0) { "ssh $($st.sshStatus.aliases[0].id)" } else { '22 已开' }
+    $txtSshState.Text = $aliasLabel
+    $txtSshState.Foreground = $bc.ConvertFrom('#059669')
+    $btnPairSsh.Content = '重配免密'
+    $barSsh.Width = 396
+  } else {
+    $txtSshState.Text = '未开启'
+    $txtSshState.Foreground = $bc.ConvertFrom('#D97706')
+    $btnPairSsh.Content = '双向免密'
+    $barSsh.Width = 48
+  }
+
   $verStr = if ($st.bundleVersion) { "v$($st.bundleVersion)" } else { '已就绪' }
   $txtVerRow.Text = "节点版本同步 ($verStr)"
 
@@ -952,6 +998,31 @@ $btnEnableSmb.Add_Click({ Invoke-EnableSmbAction })
 $btnDiskEnableSmb.Add_Click({ Invoke-EnableSmbAction })
 $btnMountSmb.Add_Click({ Invoke-MountSmbAction })
 $btnDiskMountSmb.Add_Click({ Invoke-MountSmbAction })
+
+$btnPairSsh.Add_Click({
+  $btnPairSsh.IsEnabled = $false
+  Show-Feedback '正在配置双向 OpenSSH 免密直连（如两台电脑弹出管理员授权请点「是」）...'
+  $win.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+  $r = Invoke-PanelApi -Path '/panel-api/ssh/pair-mutual' -Method 'POST' -Body @{} -TimeoutSec 220
+  $btnPairSsh.IsEnabled = $true
+  if ($r -and $r.ok) {
+    Refresh-PanelData
+    Show-Feedback "✓ $($r.message)"
+  } else {
+    $msg = if ($r -and $r.error) { [string]$r.error } else { '双向 SSH 免密配置失败，请确认对方在线且已推送最新节点' }
+    Show-Feedback $msg $true
+  }
+})
+
+$btnOpenSsh.Add_Click({
+  $r = Invoke-PanelApi -Path '/panel-api/ssh/open-terminal' -Method 'POST' -Body @{} -TimeoutSec 15
+  if ($r -and $r.ok) {
+    Show-Feedback "✓ $($r.message)"
+  } else {
+    $msg = if ($r -and $r.error) { [string]$r.error } else { '打开交互终端失败，请先点击「双向免密」' }
+    Show-Feedback $msg $true
+  }
+})
 
 $btnDiskWebDav.Add_Click({
   Show-Feedback '正在后台挂载 WebDAV 备用盘符 Y:\（不在桌面生成脚本）...'

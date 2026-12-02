@@ -490,26 +490,35 @@ export async function applySelfUpdate({ agentDir, files, masterPeer, getConfig, 
  * reload the freshly updated code silently with zero popup windows!
  */
 export function scheduleSilentHotRestart(agentDir, delayMs = 700) {
+  const vbsLauncher = path.join(agentDir, '静默启动（无黑框）.vbs');
   const trayScript = path.join(agentDir, 'tray-host.ps1');
   const nodePid = process.pid;
   const trayPid = Number(process.env.DESKCRAFT_TRAY_PID || 0);
   const waitSec = Math.max(1, Math.ceil(Number(delayMs || 700) / 1000));
 
-  const killParts = [`taskkill /F /PID ${nodePid} >nul 2>&1`];
-  if (trayPid > 0) killParts.push(`taskkill /F /PID ${trayPid} >nul 2>&1`);
+  const relaunchCmd = existsSync(vbsLauncher)
+    ? `Start-Process -FilePath 'wscript.exe' -ArgumentList '"${vbsLauncher.replace(/'/g, "''")}"' -WindowStyle Hidden`
+    : `Start-Process -FilePath 'powershell.exe' -ArgumentList '-STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${trayScript.replace(/'/g, "''")}" --silent --replace' -WindowStyle Hidden`;
 
-  const cmdLine = [
-    `ping 127.0.0.1 -n ${waitSec + 1} >nul`,
-    ...killParts,
-    'ping 127.0.0.1 -n 2 >nul',
-    `start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${trayScript}" --silent --replace`,
-  ].join(' & ');
+  const psScript = [
+    `Start-Sleep -Seconds ${waitSec}`,
+    `Stop-Process -Id ${nodePid} -Force -ErrorAction SilentlyContinue`,
+    trayPid > 0 ? `Stop-Process -Id ${trayPid} -Force -ErrorAction SilentlyContinue` : '',
+    `Start-Sleep -Milliseconds 700`,
+    relaunchCmd,
+  ]
+    .filter(Boolean)
+    .join('; ');
 
-  const child = spawn('cmd.exe', ['/c', cmdLine], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
+  const child = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psScript],
+    {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    }
+  );
   child.unref();
 }
 

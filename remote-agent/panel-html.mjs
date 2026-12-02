@@ -153,10 +153,12 @@ export function renderPanelHtml() {
           <div class="row" style="margin-bottom:8px;">
             <button class="btn btn-green" id="btnMountSmb" onclick="mountPeerSmb()">双向 SMB 极速挂盘（真实容量 · 免代理）</button>
             <button class="btn btn-dark" id="btnEnableSmb" onclick="enableLocalSmb()">开启本机 SMB 整盘共享</button>
+            <button class="btn btn-primary" id="btnPairSsh" onclick="pairMutualSsh()">一键双向 SSH 免密直连</button>
+            <button class="btn" id="btnOpenSsh" onclick="openSshTerminal()">打开原生交互终端 (SSH)</button>
             <button class="btn" onclick="copyBootstrapCmd()">复制首次安装命令</button>
           </div>
-          <div class="sub">
-            SMB 3.1.1 直接在资源管理器按盘映射（如 R:/S:），100% 显示对方真实容量且完全绕过 Clash 代理；首次安装自动落盘到对方 Documents\\DeskCraft-Remote-Agent。
+          <div class="sub" id="sshHint">
+            SMB 3.1.1 直接在资源管理器按盘映射（如 R:/S:），双向 SSH 开启后双方均可直接敲 ssh 别名秒进完整交互终端。
           </div>
           <div id="deployResult" class="status-box"></div>
         </div>
@@ -312,6 +314,12 @@ export function renderPanelHtml() {
           btnEnSmb.textContent = '开启本机 SMB 整盘共享';
         }
 
+        const sshHint = document.getElementById('sshHint');
+        if (sshHint && data.sshStatus && data.sshStatus.ready) {
+          const aliasText = (data.sshStatus.aliases || []).map(a => 'ssh ' + a.id).join(' / ');
+          sshHint.textContent = '✓ 本机 OpenSSH (22) 已开启' + (aliasText ? ' · 免密直连命令：' + aliasText : '');
+        }
+
         const primaryHost = (data.network.tailscale[0] && data.network.tailscale[0].ip)
           || (data.network.lan[0] && data.network.lan[0].ip)
           || data.network.hostname;
@@ -425,6 +433,36 @@ export function renderPanelHtml() {
         showToast(err.message);
       } finally {
         btn.disabled = false;
+      }
+    }
+
+    async function pairMutualSsh(host) {
+      const btn = document.getElementById('btnPairSsh');
+      btn.disabled = true;
+      showToast('正在配置双向 SSH 免密（如弹出管理员授权请点「是」）...');
+      try {
+        const res = await api('/panel-api/ssh/pair-mutual', {
+          method: 'POST',
+          body: JSON.stringify({ host: host || '' }),
+        });
+        showToast(res.message);
+        loadStatus();
+      } catch (err) {
+        showToast('双向 SSH 配置失败：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function openSshTerminal(host) {
+      try {
+        const res = await api('/panel-api/ssh/open-terminal', {
+          method: 'POST',
+          body: JSON.stringify({ host: host || '' }),
+        });
+        showToast(res.message || '已打开交互式终端');
+      } catch (err) {
+        showToast(err.message);
       }
     }
 

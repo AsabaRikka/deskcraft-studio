@@ -12,6 +12,13 @@ import {
   mountPeerSmbDrives,
 } from './smb-mount.mjs';
 import {
+  getLocalSshStatus,
+  enableLocalSshServer,
+  testPasswordlessSsh,
+  launchInteractiveSshTerminal,
+  sanitizeAlias,
+} from './ssh-setup.mjs';
+import {
   buildBundleManifest,
   checkAndPullFromMaster,
   deployOrUpdateTarget,
@@ -31,6 +38,7 @@ export function createPanelApiHandler({
   getConfig,
   updateConfig,
   getCachedSmbStatus,
+  getCachedSshStatus,
   getCachedAutoStart,
   setCachedAutoStart,
   clipboardBridge,
@@ -53,6 +61,7 @@ export function createPanelApiHandler({
         const autoStart = await getCachedAutoStart(false);
         const manifest = await buildBundleManifest(agentDir);
         const smbStatus = await getCachedSmbStatus(false);
+        const sshStatus = getCachedSshStatus ? await getCachedSshStatus(false) : null;
         const driveStats = [];
         for (const d of (sys.drives || ['C:\\']).slice(0, 6)) {
           try {
@@ -71,6 +80,7 @@ export function createPanelApiHandler({
           driveStats,
           autoStart,
           smbStatus,
+          sshStatus,
           pid: process.pid,
           uptimeSeconds: Math.floor(process.uptime()),
           agentDir,
@@ -176,6 +186,167 @@ export function createPanelApiHandler({
           mutualMounted,
           message: mutualMounted?.ok ? `${localMount.message}；对端也已双向挂载本机硬盘！` : localMount.message,
         });
+      }
+
+      if (pathname === '/panel-api/ssh/enable' && req.method === 'POST') {
+        const result = await enableLocalSshServer({});
+        if (getCachedSshStatus) await getCachedSshStatus(true);
+        addLog('SSH-ON', 'sshd:22', 200, '127.0.0.1');
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/panel-api/ssh/pair-mutual' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const peerHostQuery = String(body.host || '').trim();
+        const peers = Array.isArray(config.peers) ? config.peers : [];
+        const peer = peerHostQuery
+          ? peers.find(
+              (p) =>
+                p.host.toLowerCase() === peerHostQuery.toLowerCase() ||
+                (p.name && p.name.toLowerCase() === peerHostQuery.toLowerCase())
+            )
+          : peers[0];
+        if (!peer) {
+          return sendJson(res, 400, { error: '当前没有已配对的远程电脑，请先连接或部署对方电脑' });
+        }
+
+        // 1. Gather local key + peer SSH status & key (generates keypairs if missing)
+        const localStatus = await getLocalSshStatus({ ensureKey: true });
+        const netInfo = getNetworkAddresses();
+        const localIp = netInfo.tailscale[0]?.ip || netInfo.lan[0]?.ip || netInfo.hostname;
+        const localPrimaryAlias = sanitizeAlias(
+          body.localAlias || (os.hostname().toLowerCase().startsWith('desktop') ? 'desktop' : config.nodeName || os.hostname()),
+          'desktop'
+        );
+        const localAliases = Array.from(
+          new Set([
+            localPrimaryAlias,
+            sanitizeAlias(config.nodeName),
+            sanitizeAlias(os.hostname()),
+          ].filter(Boolean))
+        );
+
+        const peerStatusRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/ssh/status?ensureKey=1`, {
+          headers: { 'X-Agent-Token': peer.token },
+          signal: AbortSignal.timeout(15000),
+        });
+        const peerStatus = await peerStatusRes.json().catch(() => ({}));
+        if (!peerStatusRes.ok || !peerStatus.publicKey || !peerStatus.username) {
+          return sendJson(res, 400, {
+            error: peerStatus.error || `无法获取对方 (${peer.name || peer.host}) SSH 公钥，请先向对方推送最新节点更新`,
+          });
+        }
+
+        const peerPrimaryAlias = sanitizeAlias(body.peerAlias || peerStatus.nodeName || peer.name || peerStatus.hostname, 'peer');
+        const peerAliases = Array.from(
+          new Set([
+            peerPrimaryAlias,
+            sanitizeAlias(peerStatus.hostname),
+            sanitizeAlias(peer.name),
+          ].filter(Boolean))
+        );
+
+        // 2. Configure THIS PC: enable sshd + authorize peer pubkey + write `Host <peerAlias>`
+        const localSetup = await enableLocalSshServer({
+          peerPublicKey: peerStatus.publicKey,
+          peerAliases,
+          peerHost: peer.host,
+          peerUser: peerStatus.username,
+        });
+        if (getCachedSshStatus) await getCachedSshStatus(true);
+
+        // 3. Configure PEER PC: enable sshd + authorize local pubkey + write `Host <localAlias>`
+        const peerSetupRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/ssh/setup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agent-Token': peer.token },
+          body: JSON.stringify({
+            peerPublicKey: localStatus.publicKey,
+            peerAliases: localAliases,
+            peerHost: localIp,
+            peerUser: localStatus.username,
+          }),
+          signal: AbortSignal.timeout(190000),
+        });
+        const peerSetup = await peerSetupRes.json().catch(() => ({}));
+        if (!peerSetupRes.ok || !peerSetup.ok) {
+          return sendJson(res, 400, {
+            error: `本机 SSH 已就绪，但配置对端 (${peer.name || peer.host}) 失败：${peerSetup.error || '请在对方电脑弹窗点击管理员「是」后重试'}`,
+            localSetup,
+          });
+        }
+
+        // 4. Verify BOTH directions in BatchMode (strict zero-password test!)
+        const forwardTest = await testPasswordlessSsh(peerPrimaryAlias);
+        let reverseTest = { ok: false, error: '未验证' };
+        try {
+          const revRes = await fetch(`http://${peer.host}:${peer.port || 3848}/agent/ssh/test`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Agent-Token': peer.token },
+            body: JSON.stringify({ target: localPrimaryAlias }),
+            signal: AbortSignal.timeout(15000),
+          });
+          reverseTest = await revRes.json().catch(() => ({ ok: false }));
+        } catch (e) {
+          reverseTest = { ok: false, error: e.message };
+        }
+
+        addLog(
+          'SSH-PAIR',
+          `ssh ${peerPrimaryAlias} <-> ssh ${localPrimaryAlias}`,
+          forwardTest.ok && reverseTest.ok ? 200 : 206,
+          '127.0.0.1'
+        );
+
+        return sendJson(res, 200, {
+          ok: true,
+          peerAlias: peerPrimaryAlias,
+          peerAliases,
+          peerUser: peerStatus.username,
+          peerHost: peer.host,
+          localAlias: localPrimaryAlias,
+          localAliases,
+          localUser: localStatus.username,
+          localHost: localIp,
+          forwardTest,
+          reverseTest,
+          message:
+            forwardTest.ok && reverseTest.ok
+              ? `双向 SSH 免密已打通！本机敲「ssh ${peerPrimaryAlias}」，对方敲「ssh ${localPrimaryAlias}」均可秒连`
+              : `双向 SSH 已配置（本机→对方: ${forwardTest.ok ? '通过' : forwardTest.error}；对方→本机: ${reverseTest.ok ? '通过' : reverseTest.error}）`,
+        });
+      }
+
+      if (pathname === '/panel-api/ssh/open-terminal' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const peerHostQuery = String(body.host || '').trim();
+        const peers = Array.isArray(config.peers) ? config.peers : [];
+        const peer = peerHostQuery
+          ? peers.find(
+              (p) =>
+                p.host.toLowerCase() === peerHostQuery.toLowerCase() ||
+                (p.name && p.name.toLowerCase() === peerHostQuery.toLowerCase())
+            )
+          : peers[0];
+
+        const sshStatus = await getLocalSshStatus({ ensureKey: false });
+        const matchedAlias =
+          body.alias ||
+          (peer && sshStatus.aliases.find((a) => a.hostName === peer.host)?.id) ||
+          sshStatus.aliases[0]?.id ||
+          (peer ? sanitizeAlias(peer.name || peer.host) : '');
+
+        if (!matchedAlias && !peer) {
+          return sendJson(res, 400, { error: '请先配对远程电脑并点击「一键双向免密」' });
+        }
+
+        const launched = await launchInteractiveSshTerminal({
+          alias: matchedAlias,
+          host: peer?.host || '',
+          user: body.user || '',
+          title: `SSH · ${peer?.name || matchedAlias}`,
+        });
+        addLog('SSH-TERM', launched.command, 200, '127.0.0.1');
+        return sendJson(res, 200, { ...launched, message: `已打开交互式终端：${launched.command}` });
       }
 
       if (pathname === '/panel-api/deploy-target' && req.method === 'POST') {

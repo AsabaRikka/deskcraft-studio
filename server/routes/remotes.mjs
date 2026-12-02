@@ -199,6 +199,42 @@ export function registerRemoteRoutes(app) {
     }
   });
 
+  app.post('/api/remotes/:id/ssh-mutual', async (req, res) => {
+    try {
+      const remote = await getRemoteHostById(req.params.id);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const agentPort = await readLocalAgentPort();
+      const r = await fetch(`http://127.0.0.1:${agentPort}/panel-api/ssh/pair-mutual`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host: remote.host, ...(req.body || {}) }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return res.status(r.status).json({ error: data.error || '双向 SSH 免密配置失败' });
+      res.json(data);
+    } catch (err) {
+      res.status(503).json({ error: `请先启动本机托盘节点：${err.message}` });
+    }
+  });
+
+  app.post('/api/remotes/:id/ssh-open', async (req, res) => {
+    try {
+      const remote = await getRemoteHostById(req.params.id);
+      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
+      const agentPort = await readLocalAgentPort();
+      const r = await fetch(`http://127.0.0.1:${agentPort}/panel-api/ssh/open-terminal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host: remote.host, ...(req.body || {}) }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return res.status(r.status).json({ error: data.error || '打开原生交互终端失败' });
+      res.json(data);
+    } catch (err) {
+      res.status(503).json({ error: `请先启动本机托盘节点：${err.message}` });
+    }
+  });
+
   app.get('/api/remotes/:id/browse', async (req, res) => {
     try {
       const remote = await getRemoteHostById(req.params.id);
