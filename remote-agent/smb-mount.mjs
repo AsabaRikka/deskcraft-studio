@@ -81,58 +81,76 @@ export async function getLocalSmbShares() {
  *  - Full-disk shares `DC_C`, `DC_D`, `DC_E`, ...
  *  - Tailscale-only TCP 445 firewall rule
  */
-export function buildElevatedSmbSetupPs({ drives, smbPassword }) {
+export function buildElevatedSmbSetupPs({ drives, smbPassword, errorLogPath = '' }) {
   const cleanDrives = (drives || ['C:\\'])
     .map((d) => String(d).replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1))
     .filter(Boolean);
   const uniqueDrives = Array.from(new Set(cleanDrives.length ? cleanDrives : ['C']));
   const escPass = String(smbPassword).replace(/'/g, "''");
+  const escErrLog = String(errorLogPath || '').replace(/'/g, "''");
   const driveListPs = uniqueDrives.map((l) => `'${l}'`).join(',');
 
   return `
 $ErrorActionPreference = 'Stop'
-$userName = '${SMB_USERNAME}'
-$plainPass = '${escPass}'
-$secPass = ConvertTo-SecureString $plainPass -AsPlainText -Force
+$errLogPath = '${escErrLog}'
+try {
+  $userName = '${SMB_USERNAME}'
+  $plainPass = '${escPass}'
+  $secPass = ConvertTo-SecureString $plainPass -AsPlainText -Force
 
-# 1. Create or update hidden local SMB service account
-$existing = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
-if ($existing) {
-  Set-LocalUser -Name $userName -Password $secPass -PasswordNeverExpires $true -UserMayNotChangePassword $true
-  if (-not $existing.Enabled) { Enable-LocalUser -Name $userName }
-} else {
-  New-LocalUser -Name $userName -Password $secPass -FullName 'DeskCraft SMB Bridge' -Description 'Dedicated local account for DeskCraft Tailscale SMB full-disk sharing' -PasswordNeverExpires -UserMayNotChangePassword | Out-Null
-}
+  # 1. Create or update hidden local SMB service account (Description <= 48 chars!)
+  $existing = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+  if ($existing) {
+    Set-LocalUser -Name $userName -Password $secPass -PasswordNeverExpires $true -UserMayChangePassword $false
+    if (-not $existing.Enabled) { Enable-LocalUser -Name $userName }
+  } else {
+    New-LocalUser -Name $userName -Password $secPass -FullName 'DeskCraft SMB' -Description 'DeskCraft Tailscale SMB Bridge' -PasswordNeverExpires -UserMayNotChangePassword | Out-Null
+  }
 
-# 2. Add to local Administrators group by locale-independent SID (S-1-5-32-544) for full disk access
-$adminSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
-$adminGroupName = $adminSid.Translate([System.Security.Principal.NTAccount]).Value.Split('\\')[-1]
-$isMember = Get-LocalGroupMember -Group $adminGroupName -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\\$userName" }
-if (-not $isMember) {
-  Add-LocalGroupMember -Group $adminGroupName -Member $userName -ErrorAction SilentlyContinue
-}
+  # 2. Add to local Administrators group by locale-independent SID (S-1-5-32-544) for full disk access
+  $adminSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+  $adminGroupName = $adminSid.Translate([System.Security.Principal.NTAccount]).Value.Split('\\')[-1]
+  try {
+    $isMember = Get-LocalGroupMember -Group $adminGroupName -ErrorAction Stop | Where-Object { $_.Name -like "*\\$userName" }
+    if (-not $isMember) {
+      Add-LocalGroupMember -Group $adminGroupName -Member $userName -ErrorAction Stop
+    }
+  } catch {
+    # Fallback via net localgroup (avoids Windows 10/11 Get-LocalGroupMember orphaned-SID bug)
+    & net localgroup "$adminGroupName" "$userName" /add 2>$null | Out-Null
+  }
 
-# 3. Hide account from Windows login / lock screen
-$ulPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList'
-if (-not (Test-Path $ulPath)) { New-Item -Path $ulPath -Force | Out-Null }
-Set-ItemProperty -Path $ulPath -Name $userName -Value 0 -Type DWord
+  # 3. Hide account from Windows login / lock screen
+  $ulPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList'
+  if (-not (Test-Path $ulPath)) { New-Item -Path $ulPath -Force | Out-Null }
+  Set-ItemProperty -Path $ulPath -Name $userName -Value 0 -Type DWord
 
-# 4. Create / refresh full-disk SMB shares (DC_C, DC_D, DC_E...)
-foreach ($ltr in @(${driveListPs})) {
-  $shareName = "DC_$ltr"
-  $diskPath = "$($ltr):\\"
-  if (-not (Test-Path $diskPath)) { continue }
-  $old = Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue
-  if ($old) { Remove-SmbShare -Name $shareName -Force -ErrorAction SilentlyContinue }
-  New-SmbShare -Name $shareName -Path $diskPath -FullAccess $userName -Description "DeskCraft Tailscale Full Disk ($ltr)" | Out-Null
-}
+  # 4. Create / refresh full-disk SMB shares (DC_C, DC_D, DC_E...)
+  foreach ($ltr in @(${driveListPs})) {
+    $shareName = "DC_$ltr"
+    $diskPath = "$($ltr):\\"
+    if (-not (Test-Path $diskPath)) { continue }
+    $old = Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue
+    if ($old) { Remove-SmbShare -Name $shareName -Force -ErrorAction SilentlyContinue }
+    New-SmbShare -Name $shareName -Path $diskPath -FullAccess $userName -Description "DeskCraft SMB ($ltr)" | Out-Null
+  }
 
-# 5. Ensure LanmanServer (SMB) service is running & allow TCP 445 for Tailscale + LAN only
-Set-Service -Name LanmanServer -StartupType Automatic -ErrorAction SilentlyContinue
-Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
-$fwName = 'DeskCraft Tailscale SMB (TCP 445)'
-if (-not (Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue)) {
-  New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort 445 -RemoteAddress '100.64.0.0/10','LocalSubnet' -Action Allow | Out-Null
+  # 5. Ensure LanmanServer (SMB) service is running & allow TCP 445 for Tailscale + LAN only
+  Set-Service -Name LanmanServer -StartupType Automatic -ErrorAction SilentlyContinue
+  Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
+  $fwName = 'DeskCraft Tailscale SMB (TCP 445)'
+  if (-not (Get-NetFirewallRule -DisplayName $fwName -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName $fwName -Direction Inbound -Protocol TCP -LocalPort 445 -RemoteAddress '100.64.0.0/10','LocalSubnet' -Action Allow | Out-Null
+  }
+} catch {
+  $detail = $_.Exception.Message
+  if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) {
+    $detail = "Line $($_.InvocationInfo.ScriptLineNumber): $detail"
+  }
+  if ($errLogPath) {
+    [System.IO.File]::WriteAllText($errLogPath, $detail, [System.Text.Encoding]::UTF8)
+  }
+  exit 1
 }
 `.trim();
 }
@@ -146,23 +164,49 @@ export async function enableLocalSmbSharing({ getSystemPathsAndDrives, getConfig
   const smbPassword = cfg.smbPassword || generateSmbPassword();
   const drives = sys.drives && sys.drives.length > 0 ? sys.drives : ['C:\\'];
 
-  const psElevated = buildElevatedSmbSetupPs({ drives, smbPassword });
-  const elevatedTmp = path.join(os.tmpdir(), `dc-smb-elev-${crypto.randomBytes(6).toString('hex')}.ps1`);
+  const randHex = crypto.randomBytes(6).toString('hex');
+  const elevatedTmp = path.join(os.tmpdir(), `dc-smb-elev-${randHex}.ps1`);
+  const errLogTmp = path.join(os.tmpdir(), `dc-smb-err-${randHex}.txt`);
+  const psElevated = buildElevatedSmbSetupPs({ drives, smbPassword, errorLogPath: errLogTmp });
   await fs.writeFile(elevatedTmp, '\uFEFF' + psElevated, 'utf8');
   const escTmp = elevatedTmp.replace(/'/g, "''");
 
+  let elevExit = 0;
+  let uacCancelled = false;
+  let innerErr = '';
   try {
-    await runPsFile(`
+    const { stdout } = await runPsFile(`
       $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
       if ($isAdmin) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escTmp}'
+        Write-Output "ELEV_EXIT=$LASTEXITCODE"
       } else {
-        $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${escTmp}"'
-        if ($p.ExitCode -ne 0) { throw "管理员授权未通过或执行失败 (ExitCode=$($p.ExitCode))" }
+        try {
+          $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${escTmp}"'
+          Write-Output "ELEV_EXIT=$($p.ExitCode)"
+        } catch {
+          Write-Output "ELEV_CANCELLED=1"
+        }
       }
     `, 90000);
+    const outText = String(stdout || '');
+    if (outText.includes('ELEV_CANCELLED=1')) {
+      uacCancelled = true;
+    } else {
+      const m = outText.match(/ELEV_EXIT=(-?\d+)/);
+      if (m) elevExit = Number(m[1]);
+    }
+    innerErr = await fs.readFile(errLogTmp, 'utf8').then((s) => s.trim()).catch(() => '');
   } finally {
     await fs.unlink(elevatedTmp).catch(() => {});
+    await fs.unlink(errLogTmp).catch(() => {});
+  }
+
+  if (uacCancelled) {
+    throw new Error('已取消管理员授权，请在弹出的 UAC 窗口点击「是」以开启 SMB 整盘共享');
+  }
+  if (elevExit !== 0) {
+    throw new Error(innerErr ? `开启 SMB 共享失败：${innerErr}` : `开启 SMB 共享失败 (ExitCode=${elevExit})`);
   }
 
   const status = await getLocalSmbShares();
