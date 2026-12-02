@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   CaretDown,
   CaretRight,
@@ -10,8 +10,17 @@ import {
   Eye,
   PencilSimple,
   ArrowCounterClockwise,
+  ShieldCheck,
+  Check,
 } from '@phosphor-icons/react';
-import type { CustomShelf, FileCategory, FileItem, SmartTopic, WorkspaceScanResult } from '../types';
+import type {
+  CustomShelf,
+  FileCategory,
+  FileClipboardState,
+  FileItem,
+  SmartTopic,
+  WorkspaceScanResult,
+} from '../types';
 import {
   FILE_CATEGORY_META,
   SMART_TOPIC_META,
@@ -25,11 +34,14 @@ import { FileTypeIcon } from './FileTypeIcon';
 interface Props {
   scan: WorkspaceScanResult;
   items: FileItem[];
-  selectedItemId: string | null;
+  selectedIds: Set<string>;
+  onChangeSelectedIds: (next: Set<string>) => void;
+  clipboard: FileClipboardState | null;
   onSelectItem: (item: FileItem) => void;
   onEnterFolder: (item: FileItem) => void;
   onOpenWorkbench: (item: FileItem, mode?: 'preview' | 'edit') => void;
   onContextMenuItem: (item: FileItem, x: number, y: number) => void;
+  onContextMenuBlank: (x: number, y: number) => void;
   onOpenExternal: (item: FileItem) => void;
   onRevealItem: (item: FileItem) => void;
   onAssignShelf: (fileName: string, shelfId: string) => void;
@@ -74,11 +86,14 @@ const FORMAT_ORDER: FileCategory[] = [
 export const FileShelvesView = memo(function FileShelvesView({
   scan,
   items,
-  selectedItemId,
+  selectedIds,
+  onChangeSelectedIds,
+  clipboard,
   onSelectItem,
   onEnterFolder,
   onOpenWorkbench,
   onContextMenuItem,
+  onContextMenuBlank,
   onOpenExternal,
   onRevealItem,
   onAssignShelf,
@@ -93,6 +108,56 @@ export const FileShelvesView = memo(function FileShelvesView({
   const [dragOverShelf, setDragOverShelf] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState<string | null>(null);
   const [activeTopicFilter, setActiveTopicFilter] = useState<string>('all');
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const cutPathSet = new Set(
+    clipboard && clipboard.mode === 'cut' ? clipboard.items.map((x) => x.path.toLowerCase()) : []
+  );
+
+  function handleContainerMouseDown(e: React.MouseEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest('[data-file-item-id]') || target.closest('button') || target.closest('input')) {
+      return;
+    }
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const additive = e.ctrlKey || e.metaKey;
+    const baseSelection = additive ? new Set(selectedIdsRef.current) : new Set<string>();
+    let moved = false;
+
+    function onMove(ev: MouseEvent) {
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+      moved = true;
+      setMarquee({ x1: startX, y1: startY, x2: ev.clientX, y2: ev.clientY });
+      const left = Math.min(startX, ev.clientX);
+      const right = Math.max(startX, ev.clientX);
+      const top = Math.min(startY, ev.clientY);
+      const bottom = Math.max(startY, ev.clientY);
+      const next = new Set(baseSelection);
+      containerRef.current?.querySelectorAll<HTMLElement>('[data-file-item-id]').forEach((node) => {
+        const r = node.getBoundingClientRect();
+        if (!(r.right < left || r.left > right || r.bottom < top || r.top > bottom) && node.dataset.fileItemId) {
+          next.add(node.dataset.fileItemId);
+        }
+      });
+      onChangeSelectedIds(next);
+    }
+
+    function onUp() {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setMarquee(null);
+      if (!moved && !additive && selectedIdsRef.current.size > 0) {
+        onChangeSelectedIds(new Set());
+      }
+    }
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
 
   const hasCustomShelves = scan.customShelves.length > 0;
   const customIds = new Set(scan.customShelves.map((s) => s.id));
@@ -151,7 +216,40 @@ export const FileShelvesView = memo(function FileShelvesView({
       : allBuckets.filter((b) => b.id === activeTopicFilter);
 
   return (
-    <div className="p-6 max-w-[1640px] mx-auto space-y-5">
+    <div
+      ref={containerRef}
+      onMouseDown={handleContainerMouseDown}
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-file-item-id]')) return;
+        e.preventDefault();
+        onContextMenuBlank(e.clientX, e.clientY);
+      }}
+      className={`min-h-full p-6 max-w-[1640px] mx-auto space-y-5 ${marquee ? 'select-none' : ''}`}
+    >
+      {marquee && (
+        <div
+          style={{
+            left: Math.min(marquee.x1, marquee.x2),
+            top: Math.min(marquee.y1, marquee.y2),
+            width: Math.abs(marquee.x2 - marquee.x1),
+            height: Math.abs(marquee.y2 - marquee.y1),
+          }}
+          className="fixed pointer-events-none z-40 rounded-sm border border-blue-500 bg-blue-500/18"
+        />
+      )}
+
+      {/* Non-Destructive Virtual Mode Guarantee Banner */}
+      <div className="px-4 py-2.5 rounded-2xl bg-emerald-500/[0.08] border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-emerald-800 dark:text-emerald-300">
+          <ShieldCheck size={17} weight="duotone" className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span>零改动虚拟整理模式：分组与拖拽仅在软件视图生效，不会移动桌面任何真实文件或打乱 Windows 原有布局</span>
+        </div>
+        <span className="text-[11.5px] text-emerald-700/80 dark:text-emerald-300/80">
+          按住空白处可框选多选 · 拖入任意盒子即归组 · Ctrl+C/X/V 直接操作文件
+        </span>
+      </div>
+
       {/* Compact Classification Control Bar */}
       <div className="surface-card rounded-2xl p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -294,6 +392,17 @@ export const FileShelvesView = memo(function FileShelvesView({
                   if (groupMode !== 'topic') return;
                   e.preventDefault();
                   setDragOverShelf(null);
+                  const multiRaw = e.dataTransfer.getData('application/x-deskcraft-names');
+                  if (multiRaw) {
+                    try {
+                      const names = JSON.parse(multiRaw) as string[];
+                      for (const n of names) onAssignShelf(n, shelf.id);
+                      setDraggingFile(null);
+                      return;
+                    } catch {
+                      // fallback
+                    }
+                  }
                   const fileName = e.dataTransfer.getData('text/deskcraft-file');
                   if (fileName) onAssignShelf(fileName, shelf.id);
                   setDraggingFile(null);
@@ -366,7 +475,8 @@ export const FileShelvesView = memo(function FileShelvesView({
                       </div>
                     ) : (
                       shelf.items.map((item) => {
-                        const selected = selectedItemId === item.id;
+                        const selected = selectedIds.has(item.id);
+                        const isCut = cutPathSet.has(item.path.toLowerCase());
                         const isDragging = draggingFile === item.name;
                         const canViewInline = canPreviewInBrowser(item);
                         const canEditInline = canEditInBrowser(item);
@@ -374,9 +484,17 @@ export const FileShelvesView = memo(function FileShelvesView({
                         return (
                           <div
                             key={item.id}
+                            data-file-item-id={item.id}
                             draggable={groupMode === 'topic'}
                             onDragStart={(e) => {
+                              const dragSet = selectedIds.has(item.id)
+                                ? items.filter((x) => selectedIds.has(x.id))
+                                : [item];
                               e.dataTransfer.setData('text/deskcraft-file', item.name);
+                              e.dataTransfer.setData(
+                                'application/x-deskcraft-names',
+                                JSON.stringify(dragSet.map((x) => x.name))
+                              );
                               e.dataTransfer.effectAllowed = 'move';
                               setDraggingFile(item.name);
                             }}
@@ -384,14 +502,22 @@ export const FileShelvesView = memo(function FileShelvesView({
                               setDraggingFile(null);
                               setDragOverShelf(null);
                             }}
-                            onClick={() => {
-                              if (item.isDirectory) {
-                                onEnterFolder(item);
-                              } else {
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (e.ctrlKey || e.metaKey) {
+                                const next = new Set(selectedIds);
+                                if (next.has(item.id)) next.delete(item.id);
+                                else next.add(item.id);
+                                onChangeSelectedIds(next);
+                                return;
+                              }
+                              onChangeSelectedIds(new Set([item.id]));
+                              if (!item.isDirectory) {
                                 onSelectItem(item);
                               }
                             }}
-                            onDoubleClick={() => {
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
                               if (item.isDirectory) onEnterFolder(item);
                               else if (canEditInline) onOpenWorkbench(item, 'edit');
                               else if (canViewInline) onOpenWorkbench(item, 'preview');
@@ -400,14 +526,35 @@ export const FileShelvesView = memo(function FileShelvesView({
                             onContextMenu={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
+                              if (!selectedIds.has(item.id)) {
+                                onChangeSelectedIds(new Set([item.id]));
+                              }
                               onContextMenuItem(item, e.clientX, e.clientY);
                             }}
                             className={`group perf-row flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-blue-600/[0.08] border-blue-500/40'
+                                ? 'bg-blue-600/[0.1] border-blue-500/50'
                                 : 'bg-transparent border-transparent hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:border-[var(--border-subtle)]'
-                            } ${isDragging ? 'opacity-45' : ''}`}
+                            } ${isDragging || isCut ? 'opacity-45' : ''}`}
                           >
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const next = new Set(selectedIds);
+                                if (next.has(item.id)) next.delete(item.id);
+                                else next.add(item.id);
+                                onChangeSelectedIds(next);
+                              }}
+                              title="多选勾选"
+                              className={`w-4 h-4 rounded border shrink-0 flex items-center justify-center cursor-pointer transition-opacity ${
+                                selected
+                                  ? 'bg-blue-600 border-blue-600 text-white opacity-100'
+                                  : 'border-[var(--border-strong)] bg-[var(--bg-surface)] opacity-0 group-hover:opacity-100'
+                              }`}
+                            >
+                              {selected && <Check size={10} weight="bold" />}
+                            </button>
+
                             <DotsSixVertical
                               size={12}
                               className="shrink-0 text-[var(--ink-muted)] opacity-0 group-hover:opacity-55 transition-opacity cursor-grab"

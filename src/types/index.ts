@@ -188,7 +188,13 @@ export interface SoftwareItem {
 }
 
 export type FileViewMode = 'shelves' | 'grid' | 'treemap';
+export type GridLayoutMode = 'large' | 'medium' | 'compact' | 'list';
 export type SortMode = 'name' | 'size' | 'mtime' | 'category';
+
+export interface FileClipboardState {
+  mode: 'copy' | 'cut';
+  items: { id: string; name: string; path: string; isDirectory: boolean }[];
+}
 
 export interface ToastMessage {
   id: string;

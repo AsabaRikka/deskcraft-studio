@@ -308,6 +308,31 @@ export const api = {
     });
   },
 
+  copyFiles(fromPaths: string[], toDir: string) {
+    return request<{ copiedCount: number; errors: { path: string; reason: string }[] }>(
+      '/api/files/copy',
+      { method: 'POST', body: JSON.stringify({ fromPaths, toDir }) }
+    );
+  },
+
+  moveFilesBatch(fromPaths: string[], toDir: string) {
+    return request<{
+      batch: { id: string; label: string; count: number } | null;
+      movedCount: number;
+      errors: { path: string; reason: string }[];
+    }>('/api/files/move-batch', {
+      method: 'POST',
+      body: JSON.stringify({ fromPaths, toDir }),
+    });
+  },
+
+  trashFiles(paths: string[]) {
+    return request<{ trashedCount: number; errors: { path: string; reason: string }[] }>(
+      '/api/files/trash',
+      { method: 'POST', body: JSON.stringify({ paths }) }
+    );
+  },
+
   renameItem(itemPath: string, newName: string, remoteHostId?: string) {
     return request<{ path: string; name: string }>('/api/files/rename', {
       method: 'POST',

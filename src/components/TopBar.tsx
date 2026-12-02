@@ -42,8 +42,8 @@ interface TopBarProps {
 }
 
 const VIEW_TABS: { id: FileViewMode; label: string; icon: typeof SquaresFour }[] = [
-  { id: 'shelves', label: '智能分类', icon: SquaresFour },
-  { id: 'grid', label: '视觉画廊', icon: GridFour },
+  { id: 'shelves', label: '虚拟整理', icon: SquaresFour },
+  { id: 'grid', label: '桌面浏览', icon: GridFour },
   { id: 'treemap', label: '占用热图', icon: ChartPieSlice },
 ];
 
@@ -141,17 +141,17 @@ export function TopBar({
           <button
             disabled={isClassifying}
             onClick={onSmartClassify}
-            title="按主题自动对当前目录下的所有文件夹和文件进行语义/AI智能分组"
-            className="px-3 py-1.5 rounded-xl text-[12.5px] font-semibold bg-blue-600/10 hover:bg-blue-600/18 border border-blue-600/25 text-blue-700 dark:text-blue-300 transition-all flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-50"
+            title="仅在软件内进行虚拟主题归类，完全不改动桌面真实文件与原有布局"
+            className="px-3 py-1.5 rounded-xl text-[12.5px] font-semibold bg-emerald-600/10 hover:bg-emerald-600/18 border border-emerald-600/25 text-emerald-700 dark:text-emerald-300 transition-all flex items-center gap-1.5 active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-50"
           >
             <Sparkle size={14} weight="duotone" className={isClassifying ? 'animate-spin' : ''} />
-            <span>{isClassifying ? '分类中...' : 'AI 智能分类'}</span>
+            <span>{isClassifying ? '归类中...' : '虚拟归类（不动桌面）'}</span>
           </button>
 
           {hasUndoHistory && (
             <button
               onClick={onQuickUndo}
-              title="撤回最近一次整理操作"
+              title="撤回最近一次整理或移动操作"
               className="w-8 h-8 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 flex items-center justify-center transition-colors active:scale-95 cursor-pointer"
             >
               <ClockCounterClockwise size={16} weight="bold" />
@@ -171,7 +171,7 @@ export function TopBar({
             className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-semibold shadow-sm shadow-blue-600/25 flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
           >
             <MagicWand size={15} weight="duotone" />
-            <span>磁盘整理</span>
+            <span>整理方案</span>
           </button>
         </div>
       </header>

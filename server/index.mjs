@@ -32,6 +32,9 @@ import {
   executeOrganizePlan,
   undoOrganizeBatch,
   moveSingleItem,
+  copyItemsToDir,
+  moveItemsBatch,
+  trashItemsToRecycleBin,
   createSubFolder,
   renameFileItem,
   isPathAllowed,
@@ -914,6 +917,36 @@ app.post('/api/files/move', async (req, res) => {
   try {
     const { fromPath, toDir } = req.body || {};
     const result = await moveSingleItem(fromPath, toDir);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/files/copy', async (req, res) => {
+  try {
+    const { fromPaths = [], toDir } = req.body || {};
+    const result = await copyItemsToDir(fromPaths, toDir);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/files/move-batch', async (req, res) => {
+  try {
+    const { fromPaths = [], toDir } = req.body || {};
+    const result = await moveItemsBatch(fromPaths, toDir);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/files/trash', async (req, res) => {
+  try {
+    const { paths = [] } = req.body || {};
+    const result = await trashItemsToRecycleBin(paths);
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });

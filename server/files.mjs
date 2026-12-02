@@ -862,11 +862,26 @@ export function streamMediaFile(req, res, targetPath) {
   const range = req.headers.range;
 
   if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + 1024 * 1024 * 4 - 1, fileSize - 1);
-    const safeStart = Number.isNaN(start) ? 0 : Math.min(start, fileSize - 1);
-    const safeEnd = Number.isNaN(end) ? fileSize - 1 : Math.min(end, fileSize - 1);
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!m) {
+      res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+      return res.end();
+    }
+    let safeStart;
+    let safeEnd;
+    if (m[1] === '' && m[2] !== '') {
+      const suffix = parseInt(m[2], 10);
+      safeStart = Math.max(0, fileSize - suffix);
+      safeEnd = fileSize - 1;
+    } else {
+      safeStart = parseInt(m[1], 10);
+      safeEnd = m[2] !== '' ? parseInt(m[2], 10) : Math.min(safeStart + 1024 * 1024 * 4 - 1, fileSize - 1);
+    }
+    if (Number.isNaN(safeStart) || Number.isNaN(safeEnd) || safeStart >= fileSize || safeStart > safeEnd) {
+      res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+      return res.end();
+    }
+    safeEnd = Math.min(safeEnd, fileSize - 1);
     const chunkSize = safeEnd - safeStart + 1;
 
     res.writeHead(206, {
@@ -874,15 +889,23 @@ export function streamMediaFile(req, res, targetPath) {
       'Accept-Ranges': 'bytes',
       'Content-Length': chunkSize,
       'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=300',
     });
-    createReadStream(resolved, { start: safeStart, end: safeEnd }).pipe(res);
+    const stream = createReadStream(resolved, { start: safeStart, end: safeEnd });
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => res.end());
+    stream.pipe(res);
   } else {
     res.writeHead(200, {
       'Content-Length': fileSize,
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=300',
     });
-    createReadStream(resolved).pipe(res);
+    const stream = createReadStream(resolved);
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => res.end());
+    stream.pipe(res);
   }
 }
 
@@ -1241,5 +1264,139 @@ export async function renameFileItem(itemPath, newName) {
   const nextPath = path.join(path.dirname(itemPath), cleanName);
   if (existsSync(nextPath)) throw new Error('目标名称已存在');
   await fs.rename(itemPath, nextPath);
+  scanResultCache.clear();
   return { path: nextPath, name: cleanName };
+}
+
+async function resolveCopyDest(destDir, baseName) {
+  let candidate = path.join(destDir, baseName);
+  if (!existsSync(candidate)) return candidate;
+  const ext = path.extname(baseName);
+  const stem = ext ? baseName.slice(0, -ext.length) : baseName;
+  for (let i = 1; i <= 999; i += 1) {
+    const suffix = i === 1 ? ' - 副本' : ` - 副本 (${i})`;
+    candidate = path.join(destDir, `${stem}${suffix}${ext}`);
+    if (!existsSync(candidate)) return candidate;
+  }
+  return path.join(destDir, `${stem}_${Date.now()}${ext}`);
+}
+
+export async function copyItemsToDir(fromPaths, toDir) {
+  const allowedTo = await isPathAllowed(toDir);
+  if (!allowedTo) throw new Error('无权粘贴到工作区以外的目录');
+  await fs.mkdir(toDir, { recursive: true });
+  const resolvedTo = path.resolve(toDir);
+
+  const copied = [];
+  const errors = [];
+  for (const rawFrom of fromPaths || []) {
+    try {
+      const from = path.resolve(String(rawFrom || ''));
+      if (!(await isPathAllowed(from)) || !existsSync(from)) {
+        errors.push({ path: rawFrom, reason: '源文件不存在或无权访问' });
+        continue;
+      }
+      if (resolvedTo.toLowerCase().startsWith(from.toLowerCase() + path.sep)) {
+        errors.push({ path: rawFrom, reason: '不能将文件夹复制到其自身子目录中' });
+        continue;
+      }
+      const dest = await resolveCopyDest(resolvedTo, path.basename(from));
+      await fs.cp(from, dest, { recursive: true, force: false, errorOnExist: true });
+      copied.push({ from, to: dest });
+    } catch (err) {
+      errors.push({ path: rawFrom, reason: err.message });
+    }
+  }
+  scanResultCache.clear();
+  return { copiedCount: copied.length, copied, errors };
+}
+
+export async function moveItemsBatch(fromPaths, toDir) {
+  const allowedTo = await isPathAllowed(toDir);
+  if (!allowedTo) throw new Error('无权移动到工作区以外的目录');
+  await fs.mkdir(toDir, { recursive: true });
+  const resolvedTo = path.resolve(toDir);
+
+  const completedMoves = [];
+  const errors = [];
+  for (const rawFrom of fromPaths || []) {
+    try {
+      const from = path.resolve(String(rawFrom || ''));
+      if (!(await isPathAllowed(from)) || !existsSync(from)) {
+        errors.push({ path: rawFrom, reason: '源文件不存在或无权访问' });
+        continue;
+      }
+      if (path.dirname(from).toLowerCase() === resolvedTo.toLowerCase()) {
+        continue; // Already in target directory
+      }
+      if (resolvedTo.toLowerCase() === from.toLowerCase() || resolvedTo.toLowerCase().startsWith(from.toLowerCase() + path.sep)) {
+        errors.push({ path: rawFrom, reason: '不能将文件夹移动到其自身内部' });
+        continue;
+      }
+      const dest = await resolveCollisionFreeDest(path.join(resolvedTo, path.basename(from)));
+      try {
+        await fs.rename(from, dest);
+      } catch (err) {
+        if (err && err.code === 'EXDEV') {
+          await fs.cp(from, dest, { recursive: true });
+          await fs.rm(from, { recursive: true, force: true });
+        } else {
+          throw err;
+        }
+      }
+      completedMoves.push({ from, to: dest });
+    } catch (err) {
+      errors.push({ path: rawFrom, reason: err.message });
+    }
+  }
+
+  let batch = null;
+  if (completedMoves.length > 0) {
+    const state = await loadState();
+    batch = {
+      id: makeId('mov'),
+      workspacePath: path.dirname(completedMoves[0].from),
+      label: completedMoves.length === 1
+        ? `移动 ${path.basename(completedMoves[0].from)}`
+        : `移动 ${completedMoves.length} 个项目`,
+      createdAt: Date.now(),
+      count: completedMoves.length,
+      createdDirs: [],
+      moves: completedMoves,
+    };
+    state.history.unshift(batch);
+    state.history = state.history.slice(0, 30);
+    await saveState(state);
+  }
+  scanResultCache.clear();
+  return { batch, movedCount: completedMoves.length, errors };
+}
+
+export async function trashItemsToRecycleBin(targetPaths) {
+  const valid = [];
+  const errors = [];
+  for (const raw of targetPaths || []) {
+    const p = path.resolve(String(raw || ''));
+    if (!(await isPathAllowed(p)) || !existsSync(p)) {
+      errors.push({ path: raw, reason: '文件不存在或无权删除' });
+      continue;
+    }
+    valid.push(p);
+  }
+  if (valid.length === 0) return { trashedCount: 0, errors };
+
+  const jsonB64 = Buffer.from(JSON.stringify(valid), 'utf8').toString('base64');
+  await runPowerShell(`
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $paths = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${jsonB64}')) | ConvertFrom-Json
+    foreach ($p in $paths) {
+      if (Test-Path -LiteralPath $p -PathType Container) {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+      } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+      }
+    }
+  `);
+  scanResultCache.clear();
+  return { trashedCount: valid.length, errors };
 }

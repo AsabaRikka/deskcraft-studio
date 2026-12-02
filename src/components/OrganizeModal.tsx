@@ -24,53 +24,76 @@ interface Props {
   subPath?: string;
   history: OrganizeHistoryBatch[];
   onClose: () => void;
+  onApplyVirtual: () => Promise<void>;
   onApplied: (batchId: string | null, movedCount: number, label: string) => void;
   onUndo: (batchId: string) => Promise<void>;
 }
 
 const STRATEGIES = [
   {
+    id: 'virtual-only',
+    title: '虚拟整理（不改变现有桌面布局）',
+    desc: '零改动模式！只在软件视图中按主题自动创建虚拟收纳盒，绝不移动磁盘上的真实文件，Windows 桌面图标与路径 100% 保持原样',
+    badge: '零改动 · 推荐',
+    virtual: true,
+  },
+  {
     id: 'by-semantic',
-    title: '按智能主题归类（含文件夹）',
-    desc: '按文案文档、视频买量素材、AE设计工程、代码项目等主题，连同文件夹与散落文件一并整理',
-    badge: '推荐',
+    title: '物理归类：按智能主题移入文件夹',
+    desc: '会真实移动磁盘上的文件夹与散落文件到分类目录中（操作可随时一键撤回）',
+    badge: '物理移动',
+    virtual: false,
   },
   {
     id: 'sync-shelves',
-    title: '按当前画布分组落盘',
-    desc: '把你在画布中通过「AI 智能分类」或手动拖拽分好的主题盒直接同步成真实文件夹',
-    badge: '画布同步',
+    title: '物理归类：按当前虚拟分组落盘',
+    desc: '把你在虚拟视图中分好的主题盒同步成磁盘上的真实文件夹',
+    badge: '落盘同步',
+    virtual: false,
   },
   {
     id: 'by-type',
-    title: '仅归类散落文件（不动文件夹）',
+    title: '物理归类：仅归类散落文件（不动文件夹）',
     desc: '只整理散落在根目录的文件，保留现有文件夹和快捷方式在原地不动',
+    virtual: false,
   },
   {
     id: 'by-month',
-    title: '按修改年月归档散落文件',
+    title: '物理归类：按修改年月归档散落文件',
     desc: '生成如「按月归档_2026-12」的时间轴文件夹，适合下载与素材目录',
+    virtual: false,
   },
   {
     id: 'clean-clutter',
-    title: '仅清理沉淀与安装包',
+    title: '物理归类：仅清理沉淀与安装包',
     desc: '只收拢散落的压缩包、安装包以及超过 30 天未改动的文件',
+    virtual: false,
   },
 ];
 
-export function OrganizeModal({ workspace, subPath = '', history, onClose, onApplied, onUndo }: Props) {
+export function OrganizeModal({
+  workspace,
+  subPath = '',
+  history,
+  onClose,
+  onApplyVirtual,
+  onApplied,
+  onUndo,
+}: Props) {
   const [tab, setTab] = useState<'plan' | 'history'>('plan');
-  const [strategy, setStrategy] = useState('by-semantic');
+  const [strategy, setStrategy] = useState('virtual-only');
   const [plan, setPlan] = useState<OrganizePreviewPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [undoingId, setUndoingId] = useState<string | null>(null);
+  const isVirtualStrategy = strategy === 'virtual-only';
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    const previewStrategy = strategy === 'virtual-only' ? 'by-semantic' : strategy;
     api
-      .previewOrganize(workspace.id, strategy, subPath)
+      .previewOrganize(workspace.id, previewStrategy, subPath)
       .then((res) => {
         if (active) setPlan(res);
       })
@@ -83,6 +106,15 @@ export function OrganizeModal({ workspace, subPath = '', history, onClose, onApp
   }, [workspace.id, strategy, subPath]);
 
   async function handleApply() {
+    if (isVirtualStrategy) {
+      setApplying(true);
+      try {
+        await onApplyVirtual();
+      } finally {
+        setApplying(false);
+      }
+      return;
+    }
     if (!plan || plan.totalMoves === 0) return;
     setApplying(true);
     try {
@@ -186,7 +218,13 @@ export function OrganizeModal({ workspace, subPath = '', history, onClose, onApp
                         {s.title}
                       </span>
                       {s.badge && (
-                        <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-md bg-blue-600/12 text-blue-700 dark:text-blue-300">
+                        <span
+                          className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                            s.virtual
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-blue-600/12 text-blue-700 dark:text-blue-300'
+                          }`}
+                        >
                           {s.badge}
                         </span>
                       )}
@@ -219,15 +257,36 @@ export function OrganizeModal({ workspace, subPath = '', history, onClose, onApp
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-blue-600/[0.07] border border-blue-600/20">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold text-blue-800 dark:text-blue-200">
+                  <div
+                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${
+                      isVirtualStrategy
+                        ? 'bg-emerald-500/[0.08] border-emerald-500/25'
+                        : 'bg-blue-600/[0.07] border-blue-600/20'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-2 text-[13px] font-semibold ${
+                        isVirtualStrategy
+                          ? 'text-emerald-800 dark:text-emerald-200'
+                          : 'text-blue-800 dark:text-blue-200'
+                      }`}
+                    >
                       <Sparkle size={16} weight="duotone" />
                       <span>
-                        预计整理 <strong>{plan.totalMoves}</strong> 个文件至{' '}
-                        <strong>{plan.groups.length}</strong> 个文件夹
+                        {isVirtualStrategy ? (
+                          <>
+                            虚拟视图将聚合 <strong>{plan.totalMoves}</strong> 项至{' '}
+                            <strong>{plan.groups.length}</strong> 个虚拟盒（磁盘文件 0 移动）
+                          </>
+                        ) : (
+                          <>
+                            预计物理移动 <strong>{plan.totalMoves}</strong> 个项目至{' '}
+                            <strong>{plan.groups.length}</strong> 个文件夹
+                          </>
+                        )}
                       </span>
                     </div>
-                    <span className="font-mono text-[12px] text-blue-700 dark:text-blue-300">
+                    <span className="font-mono text-[12px] text-[var(--ink-secondary)]">
                       {formatBytes(plan.totalBytes)}
                     </span>
                   </div>
@@ -323,7 +382,11 @@ export function OrganizeModal({ workspace, subPath = '', history, onClose, onApp
         <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 text-[12px] text-[var(--ink-muted)]">
             <ShieldCheck size={16} weight="duotone" className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>安全模式：绝不删除任何文件，支持执行后随时一键撤回还原</span>
+            <span>
+              {isVirtualStrategy
+                ? '零改动承诺：绝不移动或重命名你的任何桌面真实文件，原桌面布局保持 100% 不变'
+                : '安全模式：绝不删除任何文件，物理移动后支持随时一键撤回还原'}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -335,11 +398,21 @@ export function OrganizeModal({ workspace, subPath = '', history, onClose, onApp
             </button>
             {tab === 'plan' && (
               <button
-                disabled={!plan || plan.totalMoves === 0 || applying}
+                disabled={(!isVirtualStrategy && (!plan || plan.totalMoves === 0)) || applying}
                 onClick={handleApply}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 text-white text-[13px] font-semibold shadow-sm flex items-center gap-2 cursor-pointer active:scale-[0.98]"
+                className={`px-5 py-2 rounded-xl disabled:opacity-45 text-white text-[13px] font-semibold shadow-sm flex items-center gap-2 cursor-pointer active:scale-[0.98] ${
+                  isVirtualStrategy
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
               >
-                <span>{applying ? '正在整理...' : `执行整理 (${plan?.totalMoves ?? 0} 项)`}</span>
+                <span>
+                  {applying
+                    ? '正在整理...'
+                    : isVirtualStrategy
+                      ? '启用虚拟整理（不动桌面）'
+                      : `执行物理移动 (${plan?.totalMoves ?? 0} 项)`}
+                </span>
                 <ArrowRight size={14} weight="bold" />
               </button>
             )}
