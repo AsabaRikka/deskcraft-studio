@@ -29,6 +29,7 @@ import {
 } from '../utils/format';
 import { api } from '../api/client';
 import { canEditInBrowser, canPreviewInBrowser } from '../utils/fileCapabilities';
+import { useMarqueeSelection } from '../hooks/useMarqueeSelection';
 import { FileTypeIcon } from './FileTypeIcon';
 
 interface Props {
@@ -108,56 +109,16 @@ export const FileShelvesView = memo(function FileShelvesView({
   const [dragOverShelf, setDragOverShelf] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState<string | null>(null);
   const [activeTopicFilter, setActiveTopicFilter] = useState<string>('all');
-  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const selectedIdsRef = useRef(selectedIds);
-  selectedIdsRef.current = selectedIds;
   const cutPathSet = new Set(
     clipboard && clipboard.mode === 'cut' ? clipboard.items.map((x) => x.path.toLowerCase()) : []
   );
 
-  function handleContainerMouseDown(e: React.MouseEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement | null;
-    if (!target || target.closest('[data-file-item-id]') || target.closest('button') || target.closest('input')) {
-      return;
-    }
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const additive = e.ctrlKey || e.metaKey;
-    const baseSelection = additive ? new Set(selectedIdsRef.current) : new Set<string>();
-    let moved = false;
-
-    function onMove(ev: MouseEvent) {
-      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
-      moved = true;
-      setMarquee({ x1: startX, y1: startY, x2: ev.clientX, y2: ev.clientY });
-      const left = Math.min(startX, ev.clientX);
-      const right = Math.max(startX, ev.clientX);
-      const top = Math.min(startY, ev.clientY);
-      const bottom = Math.max(startY, ev.clientY);
-      const next = new Set(baseSelection);
-      containerRef.current?.querySelectorAll<HTMLElement>('[data-file-item-id]').forEach((node) => {
-        const r = node.getBoundingClientRect();
-        if (!(r.right < left || r.left > right || r.bottom < top || r.top > bottom) && node.dataset.fileItemId) {
-          next.add(node.dataset.fileItemId);
-        }
-      });
-      onChangeSelectedIds(next);
-    }
-
-    function onUp() {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      setMarquee(null);
-      if (!moved && !additive && selectedIdsRef.current.size > 0) {
-        onChangeSelectedIds(new Set());
-      }
-    }
-
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }
+  const { marquee, marqueeStyle, handleContainerMouseDown } = useMarqueeSelection({
+    containerRef,
+    selectedIds,
+    onChangeSelectedIds,
+  });
 
   const hasCustomShelves = scan.customShelves.length > 0;
   const customIds = new Set(scan.customShelves.map((s) => s.id));
@@ -227,14 +188,9 @@ export const FileShelvesView = memo(function FileShelvesView({
       }}
       className={`min-h-full p-6 max-w-[1640px] mx-auto space-y-5 ${marquee ? 'select-none' : ''}`}
     >
-      {marquee && (
+      {marqueeStyle && (
         <div
-          style={{
-            left: Math.min(marquee.x1, marquee.x2),
-            top: Math.min(marquee.y1, marquee.y2),
-            width: Math.abs(marquee.x2 - marquee.x1),
-            height: Math.abs(marquee.y2 - marquee.y1),
-          }}
+          style={marqueeStyle}
           className="fixed pointer-events-none z-40 rounded-sm border border-blue-500 bg-blue-500/18"
         />
       )}

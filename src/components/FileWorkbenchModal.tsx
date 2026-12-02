@@ -16,22 +16,7 @@ import {
   Columns,
   MusicNote,
   Info,
-  Plus,
-  Trash,
-  ArrowCounterClockwise,
-  Square,
-  Pencil,
-  TextT,
-  ArrowClockwise,
   Code,
-  Play,
-  Pause,
-  SpeakerHigh,
-  SpeakerSlash,
-  ArrowsOut,
-  Repeat,
-  FastForward,
-  Rewind,
 } from '@phosphor-icons/react';
 import type { FileItem } from '../types';
 import { api } from '../api/client';
@@ -48,6 +33,10 @@ import {
   isSpreadsheetFile,
 } from '../utils/fileCapabilities';
 import { FileTypeIcon } from './FileTypeIcon';
+import { VideoPreviewStage } from './workbench/VideoPreviewStage';
+import { SpreadsheetEditor, type SheetData } from './workbench/SpreadsheetEditor';
+import { ImageAnnotator, type CanvasAction } from './workbench/ImageAnnotator';
+import { renderMarkdownLines } from './workbench/MarkdownPreview';
 
 interface Props {
   file: FileItem;
@@ -60,23 +49,6 @@ interface Props {
   onOpenExternal: (file: FileItem) => void;
   onReveal: (file: FileItem) => void;
   onNotify: (title: string, description?: string, tone?: 'info' | 'success' | 'error') => void;
-}
-
-type SheetData = { name: string; rows: string[][]; truncated?: boolean };
-
-type CanvasAction =
-  | { kind: 'rect'; x: number; y: number; w: number; h: number; color: string; width: number }
-  | { kind: 'pen'; points: { x: number; y: number }[]; color: string; width: number }
-  | { kind: 'text'; x: number; y: number; text: string; color: string; size: number };
-
-function colIndexToLetter(idx: number): string {
-  let n = idx;
-  let out = '';
-  while (n >= 0) {
-    out = String.fromCharCode((n % 26) + 65) + out;
-    n = Math.floor(n / 26) - 1;
-  }
-  return out;
 }
 
 export function FileWorkbenchModal({
@@ -97,7 +69,7 @@ export function FileWorkbenchModal({
   const isMarkdown = isMarkdownFile(file);
   const isHtml = isHtmlFile(file);
   const isJson = isJsonFile(file);
-  const isText = Boolean(file.canPreviewText) && !isSheet; // CSV/TSV handled by visual spreadsheet mode (with raw toggle)
+  const isText = Boolean(file.canPreviewText) && !isSheet;
   const isImage = Boolean(file.canPreviewImage);
   const isEditableImage = isEditableImageFile(file);
   const isVideo = Boolean(file.canPreviewVideo);
@@ -110,18 +82,15 @@ export function FileWorkbenchModal({
     return 'preview';
   });
 
-  // Text & Word state
   const [content, setContent] = useState('');
   const [originalContent, setOriginalContent] = useState('');
   const [docxHtml, setDocxHtml] = useState('');
   const [truncated, setTruncated] = useState(false);
 
-  // Spreadsheet state (Excel / CSV)
   const [sheets, setSheets] = useState<SheetData[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [sheetDirty, setSheetDirty] = useState(false);
 
-  // Image preview & Canvas annotation editor state
   const [imgZoom, setImgZoom] = useState<number>(1);
   const [imgRotation, setImgRotation] = useState<number>(0);
   const [imgTool, setImgTool] = useState<'rect' | 'pen' | 'text'>('rect');
@@ -139,7 +108,7 @@ export function FileWorkbenchModal({
   notifyRef.current = onNotify;
 
   const isDirty =
-    (isText || isDocx)
+    isText || isDocx
       ? content !== originalContent
       : isSheet
         ? sheetDirty
@@ -158,7 +127,6 @@ export function FileWorkbenchModal({
       ? previewableSiblings[currentIndex + 1]
       : null;
 
-  // Reset mode & load file content whenever target file or initialMode changes
   useEffect(() => {
     setImgZoom(1);
     setImgRotation(0);
@@ -182,8 +150,7 @@ export function FileWorkbenchModal({
           setTruncated(res.truncated);
         })
         .catch((err) => {
-          if (!active) return;
-          notifyRef.current('读取文件内容失败', (err as Error).message, 'error');
+          if (active) notifyRef.current('读取文件内容失败', (err as Error).message, 'error');
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -205,8 +172,7 @@ export function FileWorkbenchModal({
           }
         })
         .catch((err) => {
-          if (!active) return;
-          notifyRef.current('解析办公文档失败', (err as Error).message, 'error');
+          if (active) notifyRef.current('解析办公文档失败', (err as Error).message, 'error');
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -221,7 +187,6 @@ export function FileWorkbenchModal({
     };
   }, [file.path, file.remoteHostId, initialMode, editable, isText, isDocx, isSheet, isMarkdown]);
 
-  // Load image into HTMLImageElement when switching to Image Edit mode
   useEffect(() => {
     if (!isEditableImage || viewMode !== 'edit') return;
     let active = true;
@@ -238,7 +203,6 @@ export function FileWorkbenchModal({
     };
   }, [isEditableImage, viewMode, file.path, file.remoteHostId, file.mtimeMs]);
 
-  // Redraw image editor canvas whenever image, rotation, or annotations change
   useEffect(() => {
     if (!isEditableImage || viewMode !== 'edit' || !imgLoaded || !imgRef.current || !canvasRef.current) return;
     const img = imgRef.current;
@@ -273,9 +237,7 @@ export function FileWorkbenchModal({
         ctx.lineWidth = a.width;
         ctx.beginPath();
         ctx.moveTo(a.points[0].x, a.points[0].y);
-        for (let i = 1; i < a.points.length; i++) {
-          ctx.lineTo(a.points[i].x, a.points[i].y);
-        }
+        for (let i = 1; i < a.points.length; i++) ctx.lineTo(a.points[i].x, a.points[i].y);
         ctx.stroke();
       } else if (a.kind === 'text') {
         ctx.font = `bold ${a.size}px "Microsoft YaHei UI", sans-serif`;
@@ -291,11 +253,9 @@ export function FileWorkbenchModal({
   function getCanvasCoords(e: React.MouseEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
     return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY,
+      x: (e.clientX - rect.left) * (canvas.width / rect.width),
+      y: (e.clientY - rect.top) * (canvas.height / rect.height),
     };
   }
 
@@ -357,12 +317,7 @@ export function FileWorkbenchModal({
     if (isDocx) {
       setSaving(true);
       try {
-        await api.saveOfficeDocument({
-          targetPath: file.path,
-          remoteHostId: file.remoteHostId,
-          kind: 'docx',
-          text: content,
-        });
+        await api.saveOfficeDocument({ targetPath: file.path, remoteHostId: file.remoteHostId, kind: 'docx', text: content });
         setOriginalContent(content);
         onSaved(file);
         onNotify('已保存 Word 文档 (.docx)', file.name, 'success');
@@ -377,12 +332,7 @@ export function FileWorkbenchModal({
     if (isSheet) {
       setSaving(true);
       try {
-        await api.saveOfficeDocument({
-          targetPath: file.path,
-          remoteHostId: file.remoteHostId,
-          kind: 'sheet',
-          sheets,
-        });
+        await api.saveOfficeDocument({ targetPath: file.path, remoteHostId: file.remoteHostId, kind: 'sheet', sheets });
         setSheetDirty(false);
         onSaved(file);
         onNotify(`已保存表格 (${ext.toUpperCase()})`, file.name, 'success');
@@ -399,12 +349,7 @@ export function FileWorkbenchModal({
       try {
         const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
         const dataUrl = canvasRef.current.toDataURL(mime, 0.94);
-        const res = await api.writeFileBinary({
-          targetPath: file.path,
-          remoteHostId: file.remoteHostId,
-          base64: dataUrl,
-          saveAsCopy,
-        });
+        const res = await api.writeFileBinary({ targetPath: file.path, remoteHostId: file.remoteHostId, base64: dataUrl, saveAsCopy });
         setActions([]);
         setImgRotation(0);
         onSaved(file);
@@ -419,8 +364,7 @@ export function FileWorkbenchModal({
 
   function handleFormatJson() {
     try {
-      const formatted = JSON.stringify(JSON.parse(content), null, 2);
-      setContent(formatted);
+      setContent(JSON.stringify(JSON.parse(content), null, 2));
       onNotify('JSON 格式化成功', undefined, 'success');
     } catch (err) {
       onNotify('JSON 语法有误', (err as Error).message, 'error');
@@ -429,44 +373,32 @@ export function FileWorkbenchModal({
 
   function updateSheetCell(rowIdx: number, colIdx: number, val: string) {
     setSheets((prev) =>
-      prev.map((s, si) => {
-        if (si !== activeSheetIdx) return s;
-        const nextRows = s.rows.map((r, ri) =>
-          ri === rowIdx ? r.map((c, ci) => (ci === colIdx ? val : c)) : r
-        );
-        return { ...s, rows: nextRows };
-      })
+      prev.map((s, si) =>
+        si !== activeSheetIdx
+          ? s
+          : { ...s, rows: s.rows.map((r, ri) => (ri === rowIdx ? r.map((c, ci) => (ci === colIdx ? val : c)) : r)) }
+      )
     );
     setSheetDirty(true);
   }
 
   function addSheetRow() {
     setSheets((prev) =>
-      prev.map((s, si) => {
-        if (si !== activeSheetIdx) return s;
-        const cols = s.rows[0]?.length || 3;
-        return { ...s, rows: [...s.rows, Array(cols).fill('')] };
-      })
+      prev.map((s, si) => (si !== activeSheetIdx ? s : { ...s, rows: [...s.rows, Array(s.rows[0]?.length || 3).fill('')] }))
     );
     setSheetDirty(true);
   }
 
   function addSheetCol() {
-    setSheets((prev) =>
-      prev.map((s, si) => {
-        if (si !== activeSheetIdx) return s;
-        return { ...s, rows: s.rows.map((r) => [...r, '']) };
-      })
-    );
+    setSheets((prev) => prev.map((s, si) => (si !== activeSheetIdx ? s : { ...s, rows: s.rows.map((r) => [...r, '']) })));
     setSheetDirty(true);
   }
 
   function deleteSheetRow(rowIdx: number) {
     setSheets((prev) =>
-      prev.map((s, si) => {
-        if (si !== activeSheetIdx || s.rows.length <= 1) return s;
-        return { ...s, rows: s.rows.filter((_, ri) => ri !== rowIdx) };
-      })
+      prev.map((s, si) =>
+        si !== activeSheetIdx || s.rows.length <= 1 ? s : { ...s, rows: s.rows.filter((_, ri) => ri !== rowIdx) }
+      )
     );
     setSheetDirty(true);
   }
@@ -497,11 +429,9 @@ export function FileWorkbenchModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const activeSheet = sheets[activeSheetIdx] || null;
   const stats = useMemo(() => {
     if (!isText && !isDocx) return null;
-    const lines = content ? content.split(/\r?\n/).length : 0;
-    return { lines, chars: content.length };
+    return { lines: content ? content.split(/\r?\n/).length : 0, chars: content.length };
   }, [content, isText, isDocx]);
 
   const formattedJsonPreview = useMemo(() => {
@@ -529,7 +459,6 @@ export function FileWorkbenchModal({
         onClick={(e) => e.stopPropagation()}
         className="surface-float rounded-2xl w-full max-w-[1180px] h-[88vh] flex flex-col overflow-hidden"
       >
-        {/* Top Toolbar */}
         <div className="px-5 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
@@ -537,9 +466,7 @@ export function FileWorkbenchModal({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-[15px] font-bold text-[var(--ink-primary)] truncate">
-                  {file.name}
-                </h2>
+                <h2 className="text-[15px] font-bold text-[var(--ink-primary)] truncate">{file.name}</h2>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 ${
                     viewMode === 'preview'
@@ -563,7 +490,6 @@ export function FileWorkbenchModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Prev / Next quick switcher */}
             {onSelectFile && (prevFile || nextFile) && (
               <div className="hidden lg:flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-0.5">
                 <button
@@ -585,7 +511,6 @@ export function FileWorkbenchModal({
               </div>
             )}
 
-            {/* Preview / Edit Mode Switcher for all editable formats */}
             {editable && (
               <div className="flex items-center p-0.5 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)]">
                 <button
@@ -626,7 +551,6 @@ export function FileWorkbenchModal({
               </div>
             )}
 
-            {/* Image Preview Zoom Controls */}
             {isImage && viewMode === 'preview' && (
               <div className="flex items-center p-0.5 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)]">
                 <button
@@ -635,10 +559,7 @@ export function FileWorkbenchModal({
                 >
                   <MagnifyingGlassMinus size={14} />
                 </button>
-                <button
-                  onClick={() => setImgZoom(1)}
-                  className="px-2 text-[11px] font-mono text-[var(--ink-secondary)] cursor-pointer"
-                >
+                <button onClick={() => setImgZoom(1)} className="px-2 text-[11px] font-mono text-[var(--ink-secondary)] cursor-pointer">
                   {Math.round(imgZoom * 100)}%
                 </button>
                 <button
@@ -650,7 +571,6 @@ export function FileWorkbenchModal({
               </div>
             )}
 
-            {/* JSON format button */}
             {isJson && viewMode !== 'preview' && (
               <button
                 onClick={handleFormatJson}
@@ -661,7 +581,6 @@ export function FileWorkbenchModal({
               </button>
             )}
 
-            {/* Copy Full Text */}
             {(isText || isDocx) && (
               <button
                 onClick={() => {
@@ -677,7 +596,6 @@ export function FileWorkbenchModal({
               </button>
             )}
 
-            {/* Save Button (in edit / split mode) */}
             {editable && viewMode !== 'preview' && (
               <>
                 {isEditableImage && (
@@ -700,7 +618,6 @@ export function FileWorkbenchModal({
               </>
             )}
 
-            {/* Quick jump to Properties drawer */}
             {onShowProperties && (
               <button
                 onClick={() => {
@@ -739,7 +656,6 @@ export function FileWorkbenchModal({
           </div>
         </div>
 
-        {/* Main Body */}
         <div className="flex-1 min-h-0 overflow-hidden bg-[var(--bg-canvas)] flex flex-col">
           {loading ? (
             <div className="flex-1 flex items-center justify-center text-[13px] text-[var(--ink-muted)]">
@@ -748,12 +664,7 @@ export function FileWorkbenchModal({
           ) : isText ? (
             viewMode === 'preview' ? (
               isHtml ? (
-                <iframe
-                  title={file.name}
-                  sandbox="allow-scripts"
-                  srcDoc={content}
-                  className="w-full h-full border-0 bg-white"
-                />
+                <iframe title={file.name} sandbox="allow-scripts" srcDoc={content} className="w-full h-full border-0 bg-white" />
               ) : isMarkdown ? (
                 <div className="flex-1 overflow-y-auto p-8 max-w-4xl mx-auto w-full bg-[var(--bg-surface)] space-y-3 text-[15px] leading-relaxed text-[var(--ink-primary)]">
                   {renderMarkdownLines(content)}
@@ -763,18 +674,16 @@ export function FileWorkbenchModal({
                   onDoubleClick={() => setViewMode('edit')}
                   title="双击内容快速进入在线编辑模式"
                   className={`flex-1 overflow-auto p-6 bg-[var(--bg-surface)] text-[var(--ink-primary)] whitespace-pre-wrap leading-relaxed select-text cursor-text ${
-                    ext === '.txt' ? 'text-[15px] font-sans' : 'font-mono text-[13px]'
+                    ['.txt', '.md', '.markdown'].includes(ext) ? 'text-[14.5px]' : 'font-mono text-[13px]'
                   }`}
                 >
-                  {formattedJsonPreview || '（空文件，点击右上角「在线编辑」开始输入）'}
+                  {formattedJsonPreview || '（空文件，双击此处即可开始编辑）'}
                 </pre>
               )
             ) : (
               <div
                 className={`flex-1 min-h-0 grid ${
-                  isMarkdown && viewMode === 'split'
-                    ? 'grid-cols-2 divide-x divide-[var(--border-subtle)]'
-                    : 'grid-cols-1'
+                  isMarkdown && viewMode === 'split' ? 'grid-cols-2 divide-x divide-[var(--border-subtle)]' : 'grid-cols-1'
                 }`}
               >
                 <textarea
@@ -784,9 +693,7 @@ export function FileWorkbenchModal({
                   spellCheck={false}
                   placeholder="开始直接在线编辑文件内容..."
                   className={`w-full h-full p-6 bg-[var(--bg-surface)] text-[var(--ink-primary)] outline-none resize-none leading-relaxed ${
-                    ['.txt', '.md', '.markdown'].includes(ext)
-                      ? 'text-[14.5px]'
-                      : 'font-mono text-[13px]'
+                    ['.txt', '.md', '.markdown'].includes(ext) ? 'text-[14.5px]' : 'font-mono text-[13px]'
                   }`}
                 />
                 {isMarkdown && viewMode === 'split' && (
@@ -824,180 +731,33 @@ export function FileWorkbenchModal({
                 />
               </div>
             )
-          ) : isSheet && activeSheet ? (
-            <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-surface)]">
-              {/* Sheet Tabs + Edit Row/Col Bar */}
-              <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/70 flex items-center justify-between gap-2 shrink-0 flex-wrap">
-                <div className="flex items-center gap-1.5 overflow-x-auto">
-                  {sheets.map((s, idx) => (
-                    <button
-                      key={s.name + idx}
-                      onClick={() => setActiveSheetIdx(idx)}
-                      className={`px-3 py-1 rounded-lg text-[12px] font-semibold cursor-pointer ${
-                        idx === activeSheetIdx
-                          ? 'bg-[var(--bg-surface)] text-blue-600 dark:text-blue-400 shadow-2xs border border-[var(--border-subtle)]'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {s.name}
-                    </button>
-                  ))}
-                </div>
-                {viewMode !== 'preview' ? (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={addSheetRow}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--ink-primary)] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus size={12} weight="bold" />
-                      <span>加一行</span>
-                    </button>
-                    <button
-                      onClick={addSheetCol}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--ink-primary)] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus size={12} weight="bold" />
-                      <span>加一列</span>
-                    </button>
-                  </div>
-                ) : (
-                  <span className="text-[11.5px] text-[var(--ink-muted)]">
-                    共 {activeSheet.rows.length} 行 × {activeSheet.rows[0]?.length || 0} 列 · 双击任意单元格或点右上角进入在线编辑
-                  </span>
-                )}
-              </div>
-
-              <div className="flex-1 overflow-auto">
-                <table className="w-full border-collapse text-[12.5px]">
-                  <thead className="sticky top-0 z-10 bg-[var(--bg-surface-muted)]">
-                    <tr>
-                      <th className="w-11 px-2 py-1.5 border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--ink-muted)] text-center">
-                        #
-                      </th>
-                      {(activeSheet.rows[0] || []).map((_, ci) => (
-                        <th
-                          key={ci}
-                          className="min-w-[120px] px-2.5 py-1.5 border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--ink-muted)] text-left"
-                        >
-                          {colIndexToLetter(ci)}
-                        </th>
-                      ))}
-                      {viewMode !== 'preview' && (
-                        <th className="w-9 border border-[var(--border-subtle)]" />
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeSheet.rows.map((row, ri) => (
-                      <tr key={ri} className="hover:bg-blue-500/[0.03]">
-                        <td className="px-2 py-1 border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--ink-muted)] text-center bg-[var(--bg-surface-muted)]/40">
-                          {ri + 1}
-                        </td>
-                        {row.map((cell, ci) => (
-                          <td
-                            key={ci}
-                            onDoubleClick={() => {
-                              if (viewMode === 'preview') setViewMode('edit');
-                            }}
-                            className="border border-[var(--border-subtle)] p-0 align-top"
-                          >
-                            {viewMode === 'preview' ? (
-                              <div className={`px-2.5 py-1.5 min-h-[28px] whitespace-pre-wrap ${ri === 0 ? 'font-semibold text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)]'}`}>
-                                {cell}
-                              </div>
-                            ) : (
-                              <input
-                                type="text"
-                                value={cell}
-                                onChange={(e) => updateSheetCell(ri, ci, e.target.value)}
-                                className="w-full px-2.5 py-1.5 bg-transparent text-[var(--ink-primary)] outline-none focus:bg-blue-500/[0.08] focus:ring-1 focus:ring-inset focus:ring-blue-500"
-                              />
-                            )}
-                          </td>
-                        ))}
-                        {viewMode !== 'preview' && (
-                          <td className="border border-[var(--border-subtle)] text-center">
-                            <button
-                              onClick={() => deleteSheetRow(ri)}
-                              title="删除此行"
-                              className="p-1 text-[var(--ink-muted)] hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash size={12} />
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+          ) : isSheet ? (
+            <SpreadsheetEditor
+              sheets={sheets}
+              activeSheetIdx={activeSheetIdx}
+              viewMode={viewMode}
+              onSelectSheet={setActiveSheetIdx}
+              onEnterEdit={() => setViewMode('edit')}
+              onUpdateCell={updateSheetCell}
+              onAddRow={addSheetRow}
+              onAddCol={addSheetCol}
+              onDeleteRow={deleteSheetRow}
+            />
           ) : isImage ? (
             viewMode === 'edit' && isEditableImage ? (
-              <div className="flex-1 flex flex-col min-h-0">
-                {/* Image Quick Annotator Toolbar */}
-                <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 flex-wrap shrink-0">
-                  <div className="flex items-center gap-1.5">
-                    {[
-                      { id: 'rect', label: '红框标注', Icon: Square },
-                      { id: 'pen', label: '画笔涂鸦', Icon: Pencil },
-                      { id: 'text', label: '添加文字', Icon: TextT },
-                    ].map(({ id, label, Icon }) => (
-                      <button
-                        key={id}
-                        onClick={() => setImgTool(id as 'rect' | 'pen' | 'text')}
-                        className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold flex items-center gap-1 cursor-pointer ${
-                          imgTool === id
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-[var(--bg-surface-muted)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        <Icon size={14} weight="bold" />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                    <div className="w-px h-5 bg-[var(--border-subtle)] mx-1" />
-                    {['#EF4444', '#2563EB', '#10B981', '#F59E0B', '#0F172A'].map((c) => (
-                      <button
-                        key={c}
-                        onClick={() => setImgColor(c)}
-                        style={{ backgroundColor: c }}
-                        className={`w-5 h-5 rounded-full cursor-pointer ${
-                          imgColor === c ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'opacity-80 hover:opacity-100'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => setImgRotation((r) => (r + 90) % 360)}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] flex items-center gap-1 cursor-pointer"
-                    >
-                      <ArrowClockwise size={13} />
-                      <span>旋转 90°</span>
-                    </button>
-                    <button
-                      disabled={actions.length === 0}
-                      onClick={() => setActions((prev) => prev.slice(0, -1))}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] disabled:opacity-40 flex items-center gap-1 cursor-pointer"
-                    >
-                      <ArrowCounterClockwise size={13} />
-                      <span>撤销一笔</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex-1 overflow-auto flex items-center justify-center p-5 bg-slate-900/[0.06] dark:bg-black/45">
-                  <canvas
-                    ref={canvasRef}
-                    onMouseDown={handleCanvasMouseDown}
-                    onMouseMove={handleCanvasMouseMove}
-                    onMouseUp={handleCanvasMouseUp}
-                    onMouseLeave={handleCanvasMouseUp}
-                    className="max-w-full max-h-full rounded-xl shadow-lg cursor-crosshair bg-white"
-                  />
-                </div>
-              </div>
+              <ImageAnnotator
+                canvasRef={canvasRef}
+                imgTool={imgTool}
+                imgColor={imgColor}
+                actionCount={actions.length}
+                onChangeTool={setImgTool}
+                onChangeColor={setImgColor}
+                onRotate={() => setImgRotation((r) => (r + 90) % 360)}
+                onUndo={() => setActions((prev) => prev.slice(0, -1))}
+                onMouseDown={handleCanvasMouseDown}
+                onMouseMove={handleCanvasMouseMove}
+                onMouseUp={handleCanvasMouseUp}
+              />
             ) : (
               <div
                 onDoubleClick={() => isEditableImage && setViewMode('edit')}
@@ -1013,43 +773,25 @@ export function FileWorkbenchModal({
               </div>
             )
           ) : isVideo ? (
-            <VideoPreviewStage
-              key={file.path}
-              src={api.getFileStreamUrl(file.path, file.remoteHostId)}
-              fileName={file.name}
-            />
+            <VideoPreviewStage key={file.path} src={api.getFileStreamUrl(file.path, file.remoteHostId)} fileName={file.name} />
           ) : isAudio ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-5 p-8">
               <div className="w-20 h-20 rounded-3xl bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                 <MusicNote size={38} weight="duotone" />
               </div>
               <div className="text-[16px] font-bold text-[var(--ink-primary)]">{file.name}</div>
-              <audio
-                key={file.path}
-                src={api.getFileStreamUrl(file.path, file.remoteHostId)}
-                controls
-                autoPlay
-                className="w-full max-w-md"
-              />
+              <audio key={file.path} src={api.getFileStreamUrl(file.path, file.remoteHostId)} controls autoPlay className="w-full max-w-md" />
             </div>
           ) : isPdf ? (
-            <iframe
-              title={file.name}
-              src={api.getFileStreamUrl(file.path, file.remoteHostId)}
-              className="w-full h-full border-0 bg-white"
-            />
+            <iframe title={file.name} src={api.getFileStreamUrl(file.path, file.remoteHostId)} className="w-full h-full border-0 bg-white" />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8 text-center">
               <div className="w-16 h-16 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shadow-xs">
                 <FileTypeIcon category={file.category} ext={ext} size={34} />
               </div>
               <div>
-                <div className="text-[15px] font-bold text-[var(--ink-primary)]">
-                  暂不支持在网页内直接编辑 {ext || '该类型'} 文件
-                </div>
-                <p className="text-[12.5px] text-[var(--ink-muted)] mt-1">
-                  可一键调用系统默认软件打开，或在资源管理器中定位查看。
-                </p>
+                <div className="text-[15px] font-bold text-[var(--ink-primary)]">暂不支持在网页内直接编辑 {ext || '该类型'} 文件</div>
+                <p className="text-[12.5px] text-[var(--ink-muted)] mt-1">可一键调用系统默认软件打开，或在资源管理器中定位查看。</p>
               </div>
               <button
                 onClick={() => onOpenExternal(file)}
@@ -1062,7 +804,6 @@ export function FileWorkbenchModal({
           )}
         </div>
 
-        {/* Bottom Status Bar */}
         <div className="px-5 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/70 flex items-center justify-between text-[11.5px] text-[var(--ink-muted)] shrink-0">
           <div className="flex items-center gap-3 font-mono">
             <span>{ext ? ext.replace('.', '').toUpperCase() : 'FILE'}</span>
@@ -1074,11 +815,7 @@ export function FileWorkbenchModal({
                 <span>{stats.chars} 字符</span>
               </>
             )}
-            {truncated && (
-              <span className="text-amber-600 font-sans font-semibold">
-                文件超过 2MB，仅只读预览
-              </span>
-            )}
+            {truncated && <span className="text-amber-600 font-sans font-semibold">文件超过 2MB，仅只读预览</span>}
           </div>
           <span>
             {isVideo
@@ -1093,375 +830,4 @@ export function FileWorkbenchModal({
       </motion.div>
     </div>
   );
-}
-
-function formatMediaTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '00:00';
-  const total = Math.floor(sec);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function VideoPreviewStage({ src, fileName }: { src: string; fileName: string }) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-
-  const [playing, setPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [bufferedPct, setBufferedPct] = useState(0);
-  const [volume, setVolume] = useState(0.85);
-  const [muted, setMuted] = useState(false);
-  const [rate, setRate] = useState(1);
-  const [loop, setLoop] = useState(true);
-  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [hoverTime, setHoverTime] = useState<{ pct: number; time: number } | null>(null);
-
-  const isPortrait = dims ? dims.h > dims.w : false;
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
-
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.volume = volume;
-    v.muted = muted;
-  }, [volume, muted]);
-
-  useEffect(() => {
-    const v = videoRef.current;
-    if (v) v.playbackRate = rate;
-  }, [rate]);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      const v = videoRef.current;
-      if (!v) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (v.paused) v.play().catch(() => {});
-        else v.pause();
-      } else if (!e.shiftKey && e.key === 'ArrowLeft') {
-        e.preventDefault();
-        v.currentTime = Math.max(0, v.currentTime - 5);
-        setCurrentTime(v.currentTime);
-      } else if (!e.shiftKey && e.key === 'ArrowRight') {
-        e.preventDefault();
-        v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
-        setCurrentTime(v.currentTime);
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  function togglePlay() {
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) v.play().catch(() => {});
-    else v.pause();
-  }
-
-  function seekToClientX(clientX: number) {
-    const track = trackRef.current;
-    const v = videoRef.current;
-    if (!track || !v || !duration) return;
-    const rect = track.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const nextTime = ratio * duration;
-    v.currentTime = nextTime;
-    setCurrentTime(nextTime);
-  }
-
-  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDragging(true);
-    seekToClientX(e.clientX);
-  }
-
-  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    const track = trackRef.current;
-    if (track && duration > 0) {
-      const rect = track.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-      setHoverTime({ pct: ratio * 100, time: ratio * duration });
-    }
-    if (dragging) {
-      seekToClientX(e.clientX);
-    }
-  }
-
-  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
-    if (dragging) {
-      seekToClientX(e.clientX);
-      setDragging(false);
-    }
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-  }
-
-  function toggleFullscreen() {
-    const el = containerRef.current;
-    if (!el) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      el.requestFullscreen?.().catch(() => {});
-    }
-  }
-
-  return (
-    <div
-      ref={containerRef}
-      className="flex-1 min-h-0 flex flex-col bg-[#0b0e15] overflow-hidden select-none"
-    >
-      {/* Adaptive Video Viewport (Strictly bounded with min-h-0 so 9:16 portrait videos NEVER clip!) */}
-      <div
-        onClick={togglePlay}
-        onDoubleClick={toggleFullscreen}
-        className="flex-1 min-h-0 relative flex items-center justify-center p-3 sm:p-4 overflow-hidden cursor-pointer"
-        style={{
-          background: isPortrait
-            ? 'radial-gradient(ellipse at center, rgba(37,99,235,0.14) 0%, rgba(11,14,21,0.98) 68%)'
-            : '#090b10',
-        }}
-      >
-        <video
-          ref={videoRef}
-          src={src}
-          autoPlay
-          loop={loop}
-          playsInline
-          preload="metadata"
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget;
-            setDuration(v.duration || 0);
-            if (v.videoWidth && v.videoHeight) {
-              setDims({ w: v.videoWidth, h: v.videoHeight });
-            }
-          }}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onTimeUpdate={(e) => {
-            if (!dragging) setCurrentTime(e.currentTarget.currentTime);
-          }}
-          onProgress={(e) => {
-            const v = e.currentTarget;
-            if (v.duration > 0 && v.buffered.length > 0) {
-              const end = v.buffered.end(v.buffered.length - 1);
-              setBufferedPct(Math.min(100, (end / v.duration) * 100));
-            }
-          }}
-          className={`max-w-full max-h-full w-auto h-auto object-contain rounded-xl shadow-[0_12px_48px_rgba(0,0,0,0.65)] outline-none ${
-            isPortrait ? 'ring-1 ring-white/12 bg-black' : 'bg-black'
-          }`}
-        />
-
-        {/* Resolution & Orientation Pill */}
-        {dims && (
-          <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-[11px] font-mono text-white/85 pointer-events-none">
-            {isPortrait ? '竖屏' : '横屏'} · {dims.w}×{dims.h}
-          </div>
-        )}
-
-        {/* Center Pause Indicator */}
-        {!playing && duration > 0 && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-2xl">
-              <Play size={30} weight="fill" className="ml-0.5" />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Dedicated Docked Player Controls Bar (Never clipped, full pointer-capture drag scrubbing!) */}
-      <div className="shrink-0 bg-[#111520] border-t border-white/10 px-4 pt-2.5 pb-3 space-y-2 text-white">
-        {/* Draggable Seek Bar */}
-        <div
-          ref={trackRef}
-          role="slider"
-          aria-label={`拖动 ${fileName} 播放进度`}
-          aria-valuemin={0}
-          aria-valuemax={Math.round(duration)}
-          aria-valuenow={Math.round(currentTime)}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={() => !dragging && setHoverTime(null)}
-          className="relative h-5 flex items-center cursor-pointer group touch-none"
-        >
-          {/* Hover Timestamp Tooltip */}
-          {hoverTime && duration > 0 && (
-            <div
-              style={{ left: `${Math.min(96, Math.max(4, hoverTime.pct))}%` }}
-              className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-slate-900 border border-white/15 text-[11px] font-mono text-white shadow-lg pointer-events-none"
-            >
-              {formatMediaTime(hoverTime.time)}
-            </div>
-          )}
-
-          {/* Track Background */}
-          <div className="w-full h-1.5 group-hover:h-2 transition-all rounded-full bg-white/15 relative overflow-hidden">
-            {/* Buffered */}
-            <div
-              className="absolute inset-y-0 left-0 bg-white/25 rounded-full"
-              style={{ width: `${bufferedPct}%` }}
-            />
-            {/* Played */}
-            <div
-              className="absolute inset-y-0 left-0 bg-blue-500 rounded-full"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-
-          {/* Draggable Thumb */}
-          <div
-            style={{ left: `${progressPct}%` }}
-            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md ring-2 ring-blue-500 transition-transform ${
-              dragging ? 'scale-125' : 'scale-90 group-hover:scale-110'
-            }`}
-          />
-        </div>
-
-        {/* Control Buttons Row */}
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={togglePlay}
-              title={playing ? '暂停 (Space)' : '播放 (Space)'}
-              className="w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center cursor-pointer transition-colors"
-            >
-              {playing ? <Pause size={16} weight="fill" /> : <Play size={16} weight="fill" className="ml-0.5" />}
-            </button>
-            <button
-              onClick={() => {
-                const v = videoRef.current;
-                if (v) {
-                  v.currentTime = Math.max(0, v.currentTime - 5);
-                  setCurrentTime(v.currentTime);
-                }
-              }}
-              title="快退 5 秒 (←)"
-              className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
-            >
-              <Rewind size={15} weight="bold" />
-            </button>
-            <button
-              onClick={() => {
-                const v = videoRef.current;
-                if (v) {
-                  v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
-                  setCurrentTime(v.currentTime);
-                }
-              }}
-              title="快进 5 秒 (→)"
-              className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
-            >
-              <FastForward size={15} weight="bold" />
-            </button>
-
-            <span className="ml-1.5 text-[12px] font-mono tabular-nums text-white/85">
-              {formatMediaTime(currentTime)}{' '}
-              <span className="text-white/40">/</span>{' '}
-              <span className="text-white/60">{formatMediaTime(duration)}</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Playback Speed */}
-            <div className="flex items-center bg-white/[0.06] rounded-lg p-0.5">
-              {[0.5, 1, 1.25, 1.5, 2].map((r) => (
-                <button
-                  key={r}
-                  onClick={() => setRate(r)}
-                  className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono cursor-pointer transition-colors ${
-                    rate === r
-                      ? 'bg-blue-600 text-white font-bold'
-                      : 'text-white/65 hover:text-white'
-                  }`}
-                >
-                  {r}x
-                </button>
-              ))}
-            </div>
-
-            {/* Loop Toggle */}
-            <button
-              onClick={() => setLoop((v) => !v)}
-              title={loop ? '已开启循环播放' : '点击开启循环播放'}
-              className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                loop ? 'bg-blue-600/25 text-blue-400' : 'text-white/60 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              <Repeat size={15} weight="bold" />
-            </button>
-
-            {/* Volume */}
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setMuted((m) => !m)}
-                title={muted ? '取消静音' : '静音'}
-                className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
-              >
-                {muted || volume === 0 ? <SpeakerSlash size={15} /> : <SpeakerHigh size={15} />}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={muted ? 0 : volume}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  setVolume(next);
-                  if (next > 0 && muted) setMuted(false);
-                }}
-                className="w-16 accent-blue-500 cursor-pointer"
-              />
-            </div>
-
-            {/* Fullscreen */}
-            <button
-              onClick={toggleFullscreen}
-              title="全屏播放"
-              className="w-7 h-7 rounded-lg hover:bg-white/10 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
-            >
-              <ArrowsOut size={15} weight="bold" />
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function renderMarkdownLines(md: string) {
-  return md.split(/\r?\n/).map((line, i) => {
-    if (line.startsWith('### ')) {
-      return <h3 key={i} className="text-[16px] font-bold pt-2">{line.slice(4)}</h3>;
-    }
-    if (line.startsWith('## ')) {
-      return <h2 key={i} className="text-[18px] font-bold pt-3 border-b border-[var(--border-subtle)] pb-1">{line.slice(3)}</h2>;
-    }
-    if (line.startsWith('# ')) {
-      return <h1 key={i} className="text-[22px] font-extrabold pt-2">{line.slice(2)}</h1>;
-    }
-    if (line.startsWith('- ') || line.startsWith('* ')) {
-      return <div key={i} className="pl-4 flex gap-2"><span>•</span><span>{line.slice(2)}</span></div>;
-    }
-    if (!line.trim()) return <div key={i} className="h-2" />;
-    return <p key={i} className="whitespace-pre-wrap">{line}</p>;
-  });
 }

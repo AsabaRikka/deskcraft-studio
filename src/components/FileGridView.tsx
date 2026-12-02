@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowSquareOut,
   FolderOpen,
@@ -16,6 +16,7 @@ import type { FileClipboardState, FileItem, GridLayoutMode, SmartTopic } from '.
 import { SMART_TOPIC_META, formatBytes, formatDateShort } from '../utils/format';
 import { canEditInBrowser, canPreviewInBrowser } from '../utils/fileCapabilities';
 import { api } from '../api/client';
+import { useMarqueeSelection } from '../hooks/useMarqueeSelection';
 import { FileTypeIcon } from './FileTypeIcon';
 
 interface Props {
@@ -56,13 +57,6 @@ const LAYOUT_OPTIONS: { id: GridLayoutMode; label: string; Icon: typeof GridFour
 
 const PAGE_SIZE = 80;
 
-interface MarqueeRect {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
 export const FileGridView = memo(function FileGridView({
   items,
   layoutMode,
@@ -82,14 +76,13 @@ export const FileGridView = memo(function FileGridView({
   const [filter, setFilter] = useState<'all' | SmartTopic | 'stale'>('all');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [dropFolderId, setDropFolderId] = useState<string | null>(null);
-  const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const lastClickedIdxRef = useRef<number>(-1);
-  const suppressNextClickRef = useRef(false);
-  const selectedIdsRef = useRef(selectedIds);
-  selectedIdsRef.current = selectedIds;
+
+  const { marquee, marqueeStyle, suppressNextClickRef, handleContainerMouseDown } =
+    useMarqueeSelection({ containerRef, selectedIds, onChangeSelectedIds });
 
   const cutPathSet = useMemo(() => {
     if (!clipboard || clipboard.mode !== 'cut') return new Set<string>();
@@ -137,75 +130,6 @@ export const FileGridView = memo(function FileGridView({
   }, [visibleCount, filtered.length]);
 
   const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
-
-  // Windows-style Rubber-Band Marquee Drag Multi-Selection!
-  const handleContainerMouseDown = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      if (e.button !== 0) return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      // Ignore drags starting on file items, buttons, inputs, or interactive controls
-      if (
-        target.closest('[data-file-item-id]') ||
-        target.closest('button') ||
-        target.closest('input') ||
-        target.closest('a')
-      ) {
-        return;
-      }
-
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const additive = e.ctrlKey || e.metaKey;
-      const baseSelection = additive ? new Set(selectedIdsRef.current) : new Set<string>();
-      let moved = false;
-
-      function onMouseMove(ev: MouseEvent) {
-        const dx = ev.clientX - startX;
-        const dy = ev.clientY - startY;
-        if (!moved && Math.hypot(dx, dy) < 6) return;
-        moved = true;
-
-        const rect: MarqueeRect = { x1: startX, y1: startY, x2: ev.clientX, y2: ev.clientY };
-        setMarquee(rect);
-
-        const left = Math.min(rect.x1, rect.x2);
-        const right = Math.max(rect.x1, rect.x2);
-        const top = Math.min(rect.y1, rect.y2);
-        const bottom = Math.max(rect.y1, rect.y2);
-
-        const root = containerRef.current;
-        if (!root) return;
-        const next = new Set(baseSelection);
-        const nodes = root.querySelectorAll<HTMLElement>('[data-file-item-id]');
-        nodes.forEach((node) => {
-          const r = node.getBoundingClientRect();
-          const hit = !(r.right < left || r.left > right || r.bottom < top || r.top > bottom);
-          const id = node.dataset.fileItemId;
-          if (hit && id) next.add(id);
-        });
-        onChangeSelectedIds(next);
-      }
-
-      function onMouseUp() {
-        window.removeEventListener('mousemove', onMouseMove);
-        window.removeEventListener('mouseup', onMouseUp);
-        setMarquee(null);
-        if (moved) {
-          suppressNextClickRef.current = true;
-          window.setTimeout(() => {
-            suppressNextClickRef.current = false;
-          }, 50);
-        } else if (!additive && selectedIdsRef.current.size > 0) {
-          onChangeSelectedIds(new Set());
-        }
-      }
-
-      window.addEventListener('mousemove', onMouseMove);
-      window.addEventListener('mouseup', onMouseUp);
-    },
-    [onChangeSelectedIds]
-  );
 
   function handleItemClick(e: React.MouseEvent, item: FileItem, idx: number) {
     e.stopPropagation();
@@ -295,15 +219,6 @@ export const FileGridView = memo(function FileGridView({
       : layoutMode === 'compact'
         ? 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-9 gap-2.5'
         : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5';
-
-  const marqueeStyle = marquee
-    ? {
-        left: Math.min(marquee.x1, marquee.x2),
-        top: Math.min(marquee.y1, marquee.y2),
-        width: Math.abs(marquee.x2 - marquee.x1),
-        height: Math.abs(marquee.y2 - marquee.y1),
-      }
-    : null;
 
   return (
     <div

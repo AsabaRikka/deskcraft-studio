@@ -1,28 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import {
-  WarningCircle,
-  ArrowsClockwise,
-  FilePlus,
-  X,
-  Eye,
-  PencilSimple,
-  Info,
-  FolderOpen,
-  ArrowSquareOut,
-  Copy,
-  CaretRight,
-  Scissors,
-  ClipboardText,
-  Trash,
-  FolderPlus,
-  CheckSquare,
-  TextAa,
-} from '@phosphor-icons/react';
+import { AnimatePresence } from 'motion/react';
+import { WarningCircle, ArrowsClockwise } from '@phosphor-icons/react';
 import type {
   DeepSearchHit,
   FileCategory,
-  FileClipboardState,
   FileItem,
   FileViewMode,
   GridLayoutMode,
@@ -39,6 +20,7 @@ import type {
 import { api } from './api/client';
 import { FILE_CATEGORY_META } from './utils/format';
 import { canEditInBrowser, canPreviewInBrowser } from './utils/fileCapabilities';
+import { useDesktopClipboard } from './hooks/useDesktopClipboard';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { FileShelvesView } from './components/FileShelvesView';
@@ -55,6 +37,9 @@ import { CreateShelfModal } from './components/CreateShelfModal';
 import { RemoteTerminalModal } from './components/RemoteTerminalModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastHost } from './components/ToastHost';
+import { SelectionActionDock } from './components/files/SelectionActionDock';
+import { FileItemContextMenu, BlankAreaContextMenu } from './components/files/FileContextMenus';
+import { CreateFileModal } from './components/modals/CreateFileModal';
 import type { SuiteId } from './components/SuiteSwitcher';
 
 interface DeskCraftAppProps {
@@ -86,9 +71,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     return 'medium';
   });
   const [sortMode, setSortMode] = useState<SortMode>('mtime');
-
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [clipboard, setClipboard] = useState<FileClipboardState | null>(null);
   const [blankContextMenu, setBlankContextMenu] = useState<{ x: number; y: number } | null>(null);
 
   // Deep recursive search across subfolders & all mounted folders
@@ -347,6 +329,72 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     });
   }, [scan, sortMode]);
 
+  const refreshCurrentScan = useCallback(async () => {
+    scanCacheRef.current.clear();
+    await loadWorkspaceScan(activeTab, subPath);
+  }, [activeTab, subPath, loadWorkspaceScan]);
+
+  const handleRenameFile = useCallback(
+    async (item: FileItem, nextName: string) => {
+      try {
+        await api.renameItem(item.path, nextName, item.remoteHostId);
+        notify('重命名成功', `${item.name} → ${nextName}`, 'success');
+        await refreshCurrentScan();
+      } catch (err) {
+        notify('重命名失败', (err as Error).message, 'error');
+      }
+    },
+    [notify, refreshCurrentScan]
+  );
+
+  const handleCloseMenus = useCallback(() => {
+    setContextMenu(null);
+    setBlankContextMenu(null);
+  }, []);
+
+  const handleClearSelectedFile = useCallback(() => setSelectedFile(null), []);
+
+  const handlePreviewFileShortcut = useCallback((item: FileItem) => {
+    setContextMenu(null);
+    setSelectedFile(null);
+    setWorkbenchState({ file: item, mode: 'preview' });
+  }, []);
+
+  const {
+    selectedIds,
+    setSelectedIds,
+    selectedFileItems,
+    clipboard,
+    setClipboard,
+    handleCopyItems,
+    handleCutItems,
+    handlePasteHere,
+    handleMoveItemsToDir,
+    handleTrashItems,
+    handleCreateSubFolder,
+    handlePromptRename,
+  } = useDesktopClipboard({
+    activeTab,
+    subPath,
+    scan,
+    sortedItems,
+    disabled: Boolean(
+      workbenchState ||
+        showAddFolder ||
+        showOrganize ||
+        showCreateShelf ||
+        showCreateFile ||
+        showCommand ||
+        remoteTerminalTarget
+    ),
+    onRefreshScan: refreshCurrentScan,
+    onClearSelectedFile: handleClearSelectedFile,
+    onRenameFile: handleRenameFile,
+    onPreviewFile: handlePreviewFileShortcut,
+    onCloseMenus: handleCloseMenus,
+    notify,
+  });
+
   function handleSelectTab(nextTab: string) {
     setActiveTab(nextTab);
     setSubPath('');
@@ -376,225 +424,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     const nextSub = item.relativePath || (subPath ? `${subPath}/${item.name}` : item.name);
     setSubPath(nextSub);
   }
-
-  // Native Desktop Operations: Copy / Cut / Paste / Move / Recycle Bin / New Folder / Rename
-  const selectedFileItems = useMemo(
-    () => sortedItems.filter((item) => selectedIds.has(item.id)),
-    [sortedItems, selectedIds]
-  );
-
-  const handleCopyItems = useCallback(
-    (targets: FileItem[]) => {
-      if (targets.length === 0) return;
-      if (targets.some((t) => t.remoteHostId)) {
-        notify('暂仅支持本机工作区文件复制粘贴', '远程文件请通过已挂载的本地盘符操作', 'info');
-        return;
-      }
-      setClipboard({
-        mode: 'copy',
-        items: targets.map((t) => ({ id: t.id, name: t.name, path: t.path, isDirectory: t.isDirectory })),
-      });
-      notify(
-        `已复制 ${targets.length} 个项目`,
-        targets.length === 1 ? `${targets[0].name} · 按 Ctrl+V 粘贴到目标目录` : '按 Ctrl+V 粘贴到任意目录',
-        'info'
-      );
-    },
-    [notify]
-  );
-
-  const handleCutItems = useCallback(
-    (targets: FileItem[]) => {
-      if (targets.length === 0) return;
-      if (targets.some((t) => t.remoteHostId)) {
-        notify('暂仅支持本机工作区文件剪切移动', '远程文件请通过已挂载的本地盘符操作', 'info');
-        return;
-      }
-      setClipboard({
-        mode: 'cut',
-        items: targets.map((t) => ({ id: t.id, name: t.name, path: t.path, isDirectory: t.isDirectory })),
-      });
-      notify(
-        `已剪切 ${targets.length} 个项目`,
-        targets.length === 1 ? `${targets[0].name} · 按 Ctrl+V 移动到目标目录` : '进入目标文件夹后按 Ctrl+V 移动',
-        'info'
-      );
-    },
-    [notify]
-  );
-
-  const handlePasteHere = useCallback(async () => {
-    if (!clipboard || clipboard.items.length === 0 || !scan || scan.isRemote) return;
-    const fromPaths = clipboard.items.map((x) => x.path);
-    try {
-      if (clipboard.mode === 'copy') {
-        const res = await api.copyFiles(fromPaths, scan.path);
-        scanCacheRef.current.clear();
-        await loadWorkspaceScan(activeTab, subPath);
-        notify(
-          `已粘贴 ${res.copiedCount} 个项目`,
-          res.errors.length > 0 ? `${res.errors.length} 项跳过：${res.errors[0].reason}` : `目标目录：${scan.path}`,
-          res.copiedCount > 0 ? 'success' : 'error'
-        );
-      } else {
-        const res = await api.moveFilesBatch(fromPaths, scan.path);
-        setClipboard(null);
-        setSelectedIds(new Set());
-        scanCacheRef.current.clear();
-        await loadWorkspaceScan(activeTab, subPath);
-        notify(
-          `已移动 ${res.movedCount} 个项目`,
-          res.errors.length > 0 ? `${res.errors.length} 项跳过：${res.errors[0].reason}` : '可随时一键撤回',
-          res.movedCount > 0 ? 'success' : 'error',
-          res.batch?.id
-        );
-      }
-    } catch (err) {
-      notify('粘贴失败', (err as Error).message, 'error');
-    }
-  }, [clipboard, scan, activeTab, subPath, loadWorkspaceScan, notify]);
-
-  const handleMoveItemsToDir = useCallback(
-    async (fromPaths: string[], toDir: string, folderName: string) => {
-      if (fromPaths.length === 0) return;
-      try {
-        const res = await api.moveFilesBatch(fromPaths, toDir);
-        setSelectedIds(new Set());
-        scanCacheRef.current.clear();
-        await loadWorkspaceScan(activeTab, subPath);
-        notify(
-          `已移入「${folderName}」(${res.movedCount} 项)`,
-          '支持随时一键撤回',
-          'success',
-          res.batch?.id
-        );
-      } catch (err) {
-        notify('移动失败', (err as Error).message, 'error');
-      }
-    },
-    [activeTab, subPath, loadWorkspaceScan, notify]
-  );
-
-  const handleTrashItems = useCallback(
-    async (targets: FileItem[]) => {
-      if (targets.length === 0) return;
-      if (targets.some((t) => t.remoteHostId)) {
-        notify('远程文件暂不支持网页端直接删除', '请通过本地挂载盘删除', 'info');
-        return;
-      }
-      const label =
-        targets.length === 1 ? `「${targets[0].name}」` : `这 ${targets.length} 个项目`;
-      if (!window.confirm(`确定将 ${label} 移入 Windows 回收站吗？\n（可在系统回收站中随时恢复）`)) {
-        return;
-      }
-      try {
-        const res = await api.trashFiles(targets.map((t) => t.path));
-        setSelectedIds(new Set());
-        setSelectedFile(null);
-        scanCacheRef.current.clear();
-        await loadWorkspaceScan(activeTab, subPath);
-        notify(`已移入回收站 (${res.trashedCount} 项)`, '如需恢复可打开 Windows 回收站还原', 'success');
-      } catch (err) {
-        notify('移入回收站失败', (err as Error).message, 'error');
-      }
-    },
-    [activeTab, subPath, loadWorkspaceScan, notify]
-  );
-
-  const handleCreateSubFolder = useCallback(async () => {
-    if (!scan || scan.isRemote) return;
-    const name = window.prompt('请输入新建文件夹名称：', '新建文件夹');
-    if (!name || !name.trim()) return;
-    try {
-      await api.createFolder(scan.path, name.trim());
-      scanCacheRef.current.clear();
-      await loadWorkspaceScan(activeTab, subPath);
-      notify('已新建文件夹', name.trim(), 'success');
-    } catch (err) {
-      notify('新建文件夹失败', (err as Error).message, 'error');
-    }
-  }, [scan, activeTab, subPath, loadWorkspaceScan, notify]);
-
-  const handlePromptRename = useCallback(
-    async (item: FileItem) => {
-      const next = window.prompt('输入新的文件或文件夹名称：', item.name);
-      if (!next || !next.trim() || next.trim() === item.name) return;
-      await handleRenameFile(item, next.trim());
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeTab, subPath]
-  );
-
-  // Desktop-grade Keyboard Shortcuts (Ctrl+A / Ctrl+C / Ctrl+X / Ctrl+V / Delete / F2 / Space / Esc)
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (
-        activeTab === 'software' ||
-        activeTab === 'processes' ||
-        workbenchState ||
-        showAddFolder ||
-        showOrganize ||
-        showCreateShelf ||
-        showCreateFile ||
-        showCommand ||
-        remoteTerminalTarget
-      ) {
-        return;
-      }
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
-        return;
-      }
-
-      const key = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && key === 'a') {
-        e.preventDefault();
-        setSelectedIds(new Set(sortedItems.map((i) => i.id)));
-      } else if ((e.ctrlKey || e.metaKey) && key === 'c' && selectedFileItems.length > 0) {
-        e.preventDefault();
-        handleCopyItems(selectedFileItems);
-      } else if ((e.ctrlKey || e.metaKey) && key === 'x' && selectedFileItems.length > 0) {
-        e.preventDefault();
-        handleCutItems(selectedFileItems);
-      } else if ((e.ctrlKey || e.metaKey) && key === 'v' && clipboard) {
-        e.preventDefault();
-        handlePasteHere();
-      } else if (e.key === 'Delete' && selectedFileItems.length > 0) {
-        e.preventDefault();
-        handleTrashItems(selectedFileItems);
-      } else if (e.key === 'F2' && selectedFileItems.length === 1) {
-        e.preventDefault();
-        handlePromptRename(selectedFileItems[0]);
-      } else if (e.code === 'Space' && selectedFileItems.length === 1 && !selectedFileItems[0].isDirectory) {
-        e.preventDefault();
-        handleOpenWorkbench(selectedFileItems[0], 'preview');
-      } else if (e.key === 'Escape') {
-        setContextMenu(null);
-        setBlankContextMenu(null);
-        if (selectedIds.size > 0) setSelectedIds(new Set());
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    activeTab,
-    workbenchState,
-    showAddFolder,
-    showOrganize,
-    showCreateShelf,
-    showCreateFile,
-    showCommand,
-    remoteTerminalTarget,
-    sortedItems,
-    selectedFileItems,
-    clipboard,
-    selectedIds.size,
-    handleCopyItems,
-    handleCutItems,
-    handlePasteHere,
-    handleTrashItems,
-    handlePromptRename,
-  ]);
 
   // Left Single-Click -> Direct Preview (disambiguated cleanly from double-click!)
   function handleFileLeftClick(item: FileItem) {
@@ -679,16 +508,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
       await api.revealPath(item.path);
     } catch (err) {
       notify('定位失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleRenameFile(item: FileItem, nextName: string) {
-    try {
-      await api.renameItem(item.path, nextName, item.remoteHostId);
-      notify('重命名成功', `${item.name} → ${nextName}`, 'success');
-      await loadWorkspaceScan(activeTab, subPath);
-    } catch (err) {
-      notify('重命名失败', (err as Error).message, 'error');
     }
   }
 
@@ -1183,376 +1002,60 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
       </AnimatePresence>
 
       {/* Floating Bottom Desktop Action Bar (Multi-Select & Clipboard Dock) */}
-      {activeTab !== 'software' && activeTab !== 'processes' && (selectedFileItems.length > 0 || (clipboard && clipboard.items.length > 0)) && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 surface-float border border-[var(--border-strong)] rounded-2xl px-3.5 py-2 shadow-2xl flex items-center gap-2 text-[12.5px]">
-          {selectedFileItems.length > 0 ? (
-            <>
-              <span className="px-2 py-0.5 rounded-lg bg-blue-600 text-white font-bold text-[12px]">
-                已选 {selectedFileItems.length} 项
-              </span>
-              <button
-                onClick={() => handleCopyItems(selectedFileItems)}
-                className="px-2.5 py-1 rounded-lg hover:bg-black/6 dark:hover:bg-white/10 text-[var(--ink-primary)] font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <Copy size={14} />
-                <span>复制</span>
-              </button>
-              <button
-                onClick={() => handleCutItems(selectedFileItems)}
-                className="px-2.5 py-1 rounded-lg hover:bg-black/6 dark:hover:bg-white/10 text-[var(--ink-primary)] font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <Scissors size={14} />
-                <span>剪切</span>
-              </button>
-              {clipboard && !scan?.isRemote && (
-                <button
-                  onClick={handlePasteHere}
-                  className="px-2.5 py-1 rounded-lg bg-blue-600/12 hover:bg-blue-600/20 text-blue-700 dark:text-blue-300 font-semibold flex items-center gap-1 cursor-pointer"
-                >
-                  <ClipboardText size={14} />
-                  <span>粘贴 ({clipboard.items.length})</span>
-                </button>
-              )}
-              {selectedFileItems.length === 1 && (
-                <button
-                  onClick={() => handlePromptRename(selectedFileItems[0])}
-                  className="px-2.5 py-1 rounded-lg hover:bg-black/6 dark:hover:bg-white/10 text-[var(--ink-primary)] font-semibold flex items-center gap-1 cursor-pointer"
-                >
-                  <TextAa size={14} />
-                  <span>重命名</span>
-                </button>
-              )}
-              <button
-                onClick={() => handleTrashItems(selectedFileItems)}
-                className="px-2.5 py-1 rounded-lg hover:bg-rose-500/12 text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <Trash size={14} />
-                <span>回收站</span>
-              </button>
-              <div className="w-px h-4 bg-[var(--border-subtle)]" />
-              <button
-                onClick={() => setSelectedIds(new Set())}
-                title="取消选中 (Esc)"
-                className="w-6 h-6 rounded-lg hover:bg-black/6 dark:hover:bg-white/10 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] flex items-center justify-center cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            </>
-          ) : clipboard ? (
-            <>
-              <span className="text-[var(--ink-secondary)] font-medium">
-                已{clipboard.mode === 'cut' ? '剪切' : '复制'}{' '}
-                <strong className="text-[var(--ink-primary)]">{clipboard.items.length}</strong> 项
-              </span>
-              {!scan?.isRemote && (
-                <button
-                  onClick={handlePasteHere}
-                  className="px-3 py-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ClipboardText size={14} weight="bold" />
-                  <span>粘贴到当前目录 (Ctrl+V)</span>
-                </button>
-              )}
-              <button
-                onClick={() => setClipboard(null)}
-                className="w-6 h-6 rounded-lg hover:bg-black/6 dark:hover:bg-white/10 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] flex items-center justify-center cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            </>
-          ) : null}
-        </div>
+      {activeTab !== 'software' && activeTab !== 'processes' && (
+        <SelectionActionDock
+          selectedItems={selectedFileItems}
+          clipboard={clipboard}
+          isRemote={Boolean(scan?.isRemote)}
+          onCopy={handleCopyItems}
+          onCut={handleCutItems}
+          onPaste={handlePasteHere}
+          onRename={handlePromptRename}
+          onTrash={handleTrashItems}
+          onClearSelection={() => setSelectedIds(new Set())}
+          onClearClipboard={() => setClipboard(null)}
+        />
       )}
 
       {/* Right-Click File / Folder Context Menu */}
-      {contextMenu && (() => {
-        const targets =
-          selectedFileItems.length > 1 && selectedIds.has(contextMenu.item.id)
-            ? selectedFileItems
-            : [contextMenu.item];
-        const multi = targets.length > 1;
-        return (
-          <div
-            className="fixed inset-0 z-50"
-            onClick={() => setContextMenu(null)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setContextMenu(null);
-            }}
-          >
-            <div
-              style={{ left: contextMenu.x, top: contextMenu.y }}
-              onClick={(e) => e.stopPropagation()}
-              className="fixed w-[224px] py-1.5 rounded-xl surface-float border border-[var(--border-strong)] shadow-xl text-[12.5px] text-[var(--ink-primary)] select-none"
-            >
-              <div className="px-3 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] truncate border-b border-[var(--border-subtle)] mb-1">
-                {multi ? `已选中 ${targets.length} 个项目` : contextMenu.item.name}
-              </div>
-
-              {!multi && (
-                contextMenu.item.isDirectory ? (
-                  <button
-                    onClick={() => {
-                      const it = contextMenu.item;
-                      setContextMenu(null);
-                      handleEnterFolder(it);
-                    }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 cursor-pointer"
-                  >
-                    <CaretRight size={14} weight="bold" />
-                    <span>进入文件夹</span>
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => {
-                        const it = contextMenu.item;
-                        setContextMenu(null);
-                        handleOpenWorkbench(it, 'preview');
-                      }}
-                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 cursor-pointer"
-                    >
-                      <Eye size={14} weight="duotone" />
-                      <span>直接预览</span>
-                    </button>
-                    {canEditInBrowser(contextMenu.item) && (
-                      <button
-                        onClick={() => {
-                          const it = contextMenu.item;
-                          setContextMenu(null);
-                          handleOpenWorkbench(it, 'edit');
-                        }}
-                        className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 font-semibold cursor-pointer"
-                      >
-                        <PencilSimple size={14} weight="duotone" />
-                        <span>在线编辑文件</span>
-                      </button>
-                    )}
-                  </>
-                )
-              )}
-
-              {/* Native Desktop File Operations */}
-              <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-              <button
-                onClick={() => {
-                  setContextMenu(null);
-                  handleCopyItems(targets);
-                }}
-                className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-blue-500/10 hover:text-blue-600 cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <Copy size={14} />
-                  <span>{multi ? `复制 ${targets.length} 项` : '复制'}</span>
-                </span>
-                <span className="text-[10.5px] font-mono text-[var(--ink-muted)]">Ctrl+C</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setContextMenu(null);
-                  handleCutItems(targets);
-                }}
-                className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-blue-500/10 hover:text-blue-600 cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <Scissors size={14} />
-                  <span>{multi ? `剪切 ${targets.length} 项` : '剪切'}</span>
-                </span>
-                <span className="text-[10.5px] font-mono text-[var(--ink-muted)]">Ctrl+X</span>
-              </button>
-
-              {clipboard && !scan?.isRemote && (
-                <button
-                  onClick={() => {
-                    setContextMenu(null);
-                    handlePasteHere();
-                  }}
-                  className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <ClipboardText size={14} />
-                    <span>粘贴 ({clipboard.items.length} 项)</span>
-                  </span>
-                  <span className="text-[10.5px] font-mono opacity-75">Ctrl+V</span>
-                </button>
-              )}
-
-              {!multi && (
-                <button
-                  onClick={() => {
-                    const it = contextMenu.item;
-                    setContextMenu(null);
-                    handlePromptRename(it);
-                  }}
-                  className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <TextAa size={14} />
-                    <span>重命名</span>
-                  </span>
-                  <span className="text-[10.5px] font-mono text-[var(--ink-muted)]">F2</span>
-                </button>
-              )}
-
-              <button
-                onClick={() => {
-                  setContextMenu(null);
-                  handleTrashItems(targets);
-                }}
-                className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <Trash size={14} />
-                  <span>{multi ? `移入回收站 (${targets.length} 项)` : '移入回收站'}</span>
-                </span>
-                <span className="text-[10.5px] font-mono opacity-70">Del</span>
-              </button>
-
-              {!multi && (
-                <>
-                  <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-                  <button
-                    onClick={() => {
-                      const it = contextMenu.item;
-                      setContextMenu(null);
-                      setSelectedFile(it);
-                    }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-blue-500/10 hover:text-blue-600 font-semibold cursor-pointer"
-                  >
-                    <Info size={14} weight="duotone" className="text-blue-600" />
-                    <span>查看详细信息与属性</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      const it = contextMenu.item;
-                      setContextMenu(null);
-                      handleOpenFile(it);
-                    }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                  >
-                    <ArrowSquareOut size={14} />
-                    <span>使用系统默认程序打开</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      const it = contextMenu.item;
-                      setContextMenu(null);
-                      handleRevealFile(it);
-                    }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                  >
-                    <FolderOpen size={14} />
-                    <span>在资源管理器中定位</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      const p = contextMenu.item.path;
-                      setContextMenu(null);
-                      navigator.clipboard?.writeText(p);
-                      notify('已复制完整路径', p, 'success');
-                    }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                  >
-                    <Copy size={14} />
-                    <span>复制完整路径</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        );
-      })()}
+      {contextMenu && (
+        <FileItemContextMenu
+          menu={contextMenu}
+          selectedItems={selectedFileItems}
+          selectedIds={selectedIds}
+          clipboard={clipboard}
+          isRemote={Boolean(scan?.isRemote)}
+          onClose={() => setContextMenu(null)}
+          onEnterFolder={handleEnterFolder}
+          onOpenWorkbench={handleOpenWorkbench}
+          onCopy={handleCopyItems}
+          onCut={handleCutItems}
+          onPaste={handlePasteHere}
+          onRename={handlePromptRename}
+          onTrash={handleTrashItems}
+          onShowProperties={(it) => setSelectedFile(it)}
+          onOpenExternal={handleOpenFile}
+          onReveal={handleRevealFile}
+          onCopyPath={(p) => {
+            navigator.clipboard?.writeText(p);
+            notify('已复制完整路径', p, 'success');
+          }}
+        />
+      )}
 
       {/* Right-Click Blank Area Context Menu */}
       {blankContextMenu && (
-        <div
-          className="fixed inset-0 z-50"
-          onClick={() => setBlankContextMenu(null)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setBlankContextMenu(null);
-          }}
-        >
-          <div
-            style={{ left: blankContextMenu.x, top: blankContextMenu.y }}
-            onClick={(e) => e.stopPropagation()}
-            className="fixed w-[216px] py-1.5 rounded-xl surface-float border border-[var(--border-strong)] shadow-xl text-[12.5px] text-[var(--ink-primary)] select-none"
-          >
-            <button
-              disabled={!clipboard || Boolean(scan?.isRemote)}
-              onClick={() => {
-                setBlankContextMenu(null);
-                handlePasteHere();
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-blue-500/10 hover:text-blue-600 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-            >
-              <span className="flex items-center gap-2 font-semibold">
-                <ClipboardText size={14} />
-                <span>{clipboard ? `粘贴到此处 (${clipboard.items.length} 项)` : '粘贴'}</span>
-              </span>
-              <span className="text-[10.5px] font-mono text-[var(--ink-muted)]">Ctrl+V</span>
-            </button>
-
-            <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-            <button
-              disabled={Boolean(scan?.isRemote)}
-              onClick={() => {
-                setBlankContextMenu(null);
-                handleCreateSubFolder();
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 cursor-pointer"
-            >
-              <FolderPlus size={14} />
-              <span>新建文件夹</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setBlankContextMenu(null);
-                setShowCreateFile(true);
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-            >
-              <FilePlus size={14} />
-              <span>新建文档</span>
-            </button>
-
-            <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-            <button
-              onClick={() => {
-                setBlankContextMenu(null);
-                setSelectedIds(new Set(sortedItems.map((i) => i.id)));
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-            >
-              <span className="flex items-center gap-2">
-                <CheckSquare size={14} />
-                <span>全选当前目录</span>
-              </span>
-              <span className="text-[10.5px] font-mono text-[var(--ink-muted)]">Ctrl+A</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setBlankContextMenu(null);
-                scanCacheRef.current.clear();
-                loadWorkspaceScan(activeTab, subPath);
-              }}
-              className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-            >
-              <ArrowsClockwise size={14} />
-              <span>刷新当前目录</span>
-            </button>
-          </div>
-        </div>
+        <BlankAreaContextMenu
+          menu={blankContextMenu}
+          clipboard={clipboard}
+          isRemote={Boolean(scan?.isRemote)}
+          onClose={() => setBlankContextMenu(null)}
+          onPaste={handlePasteHere}
+          onCreateFolder={handleCreateSubFolder}
+          onCreateFile={() => setShowCreateFile(true)}
+          onSelectAll={() => setSelectedIds(new Set(sortedItems.map((i) => i.id)))}
+          onRefresh={refreshCurrentScan}
+        />
       )}
 
       {/* Modals & Command Palette */}
@@ -1648,92 +1151,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
         onUndo={(batchId, toastId) => handleUndo(batchId, toastId)}
       />
-    </div>
-  );
-}
-
-function CreateFileModal({
-  currentDir,
-  onClose,
-  onCreate,
-}: {
-  currentDir: string;
-  onClose: () => void;
-  onCreate: (fileName: string) => Promise<void>;
-}) {
-  const [name, setName] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setSaving(true);
-    try {
-      await onCreate(name.trim());
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: 10 }}
-        onClick={(e) => e.stopPropagation()}
-        className="surface-float rounded-2xl w-full max-w-[420px] overflow-hidden"
-      >
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <FilePlus size={18} weight="duotone" className="text-blue-600" />
-            <h3 className="text-[15px] font-bold text-[var(--ink-primary)]">新建本地文档</h3>
-          </div>
-          <button onClick={onClose} className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer">
-            <X size={17} />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="space-y-1.5">
-            <label className="block text-[12.5px] font-semibold text-[var(--ink-primary)]">
-              文件名（默认自动补全 .txt，也可写 .md / .json）
-            </label>
-            <input
-              autoFocus
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如：1201新口播脚本.txt 或 项目说明.md"
-              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-strong)] text-[13px] text-[var(--ink-primary)] outline-none focus:border-blue-500"
-            />
-            <div className="text-[11px] font-mono text-[var(--ink-muted)] truncate">
-              保存位置：{currentDir}
-            </div>
-          </div>
-
-          <div className="pt-1 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-1.5 rounded-xl border border-[var(--border-strong)] text-[12.5px] font-semibold text-[var(--ink-secondary)] cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              disabled={!name.trim() || saving}
-              className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer"
-            >
-              {saving ? '创建中...' : '创建并立即编辑'}
-            </button>
-          </div>
-        </form>
-      </motion.div>
     </div>
   );
 }
