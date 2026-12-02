@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { store, normalizeUrl, extractDomain } from './store.js';
 import { isValidHttpUrl } from './scraper.js';
 import { browserSync } from './browserSync.js';
-import { buildReorganizedBookmarksData } from './bookmarkReorg.js';
+import { buildReorganizedBookmarksData, buildUnifiedBookmarksData } from './bookmarkReorg.js';
 import { cleanBookmarkTitlesInRoots } from './bookmarkTitleCleaner.js';
 
 const execFileAsync = promisify(execFile);
@@ -720,4 +720,75 @@ export async function restoreBrowserBackup(browserId, { backupName, forceWhileRu
   }
   await browserSync.pullBrowser(browserId, { silent: true }).catch(() => {});
   return { ok: true, message: `已成功还原 ${meta.name} 收藏夹到备份 ${safeName}` };
+}
+
+/**
+ * Unify Microsoft Edge and Google Chrome into one identical, lossless bookmark tree:
+ * - Takes the exact union of Edge ∪ Chrome bookmarks (zero loss)
+ * - Reorganizes into the unified 7-pillar folder structure with V2 standardized titles
+ * - Creates fresh safety backups for BOTH browsers before writing
+ * - Writes identical structure + valid Chromium MD5 checksum to both Edge and Chrome
+ */
+export async function unifyRealBrowsers({ dryRun = false, forceWhileRunning = false, closeBrowser = false } = {}) {
+  const edgeLoc = resolveBrowserBookmarksPath('edge');
+  const chromeLoc = resolveBrowserBookmarksPath('chrome');
+
+  const [edgeRaw, chromeRaw] = await Promise.all([
+    fs.readFile(edgeLoc.filePath, 'utf8'),
+    fs.readFile(chromeLoc.filePath, 'utf8'),
+  ]);
+  const edgeJson = JSON.parse(edgeRaw);
+  const chromeJson = JSON.parse(chromeRaw);
+
+  const { data: unifiedData, stats } = buildUnifiedBookmarksData(edgeJson, chromeJson);
+  if (dryRun) {
+    return { ok: true, dryRun: true, stats };
+  }
+
+  // Ensure BOTH browsers are closed (or close them cleanly if requested) BEFORE mutating either one
+  for (const bId of ['edge', 'chrome']) {
+    const meta = BROWSER_META[bId];
+    let running = await isBrowserRunning(bId);
+    if (running && closeBrowser) {
+      await execFileAsync('taskkill', ['/IM', meta.processName, '/T'], { timeout: 5000, windowsHide: true }).catch(() => {});
+      for (let i = 0; i < 8; i += 1) {
+        await new Promise((r) => setTimeout(r, 350));
+        if (!(await isBrowserRunning(bId))) break;
+      }
+      if (await isBrowserRunning(bId)) {
+        await execFileAsync('taskkill', ['/F', '/IM', meta.processName, '/T'], { timeout: 5000, windowsHide: true }).catch(() => {});
+        for (let i = 0; i < 6; i += 1) {
+          await new Promise((r) => setTimeout(r, 300));
+          if (!(await isBrowserRunning(bId))) break;
+        }
+      }
+      running = await isBrowserRunning(bId);
+    }
+    if (running && !forceWhileRunning) {
+      const err = new Error(
+        `${meta.name} 正在运行中：请先关闭 Chrome 和 Edge（或勾选自动关闭浏览器）后再执行双端统一。`
+      );
+      err.code = 'BROWSER_RUNNING';
+      throw err;
+    }
+  }
+
+  const edgeRes = await mutateBrowserBookmarksFile('edge', { forceWhileRunning: true, closeBrowser: false }, (json) => {
+    json.roots = JSON.parse(JSON.stringify(unifiedData.roots));
+    return {};
+  });
+  const chromeRes = await mutateBrowserBookmarksFile('chrome', { forceWhileRunning: true, closeBrowser: false }, (json) => {
+    json.roots = JSON.parse(JSON.stringify(unifiedData.roots));
+    return {};
+  });
+
+  return {
+    ok: true,
+    stats,
+    backups: {
+      edge: edgeRes.backupName,
+      chrome: chromeRes.backupName,
+    },
+    message: `已完成 Edge 与 Chrome 双端无损统一：合并保留全部 ${stats.unionUnique} 条唯一书签（原 Edge ${stats.edgeUnique} + 原 Chrome ${stats.chromeUnique}，共同 ${stats.sharedCount}，Edge独有 ${stats.edgeOnlyCount}，Chrome独有 ${stats.chromeOnlyCount}），双方均为 ${stats.afterFolders} 个目录，已自动备份双端原书签可随时一键还原`,
+  };
 }

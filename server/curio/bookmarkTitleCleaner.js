@@ -338,7 +338,7 @@ export function cleanBookmarkTitlesInRoots(roots) {
         let withTag = finalName;
         if (tag && !finalName.toLowerCase().includes(tag.toLowerCase())) {
           const suffix = ` · ${tag}`;
-          const maxBase = Math.max(10, 26 - visualWidth(suffix));
+          const maxBase = Math.max(10, 25 - visualWidth(suffix));
           const baseClean = finalName.replace(/…+$/, '').trim();
           const trimmedBase = visualWidth(baseClean) > maxBase ? smartTrimWidth(baseClean, maxBase).replace(/…+$/, '') : baseClean;
           withTag = `${trimmedBase.replace(/[\s·\-–—]+$/, '')}${suffix}`;

@@ -24,6 +24,7 @@ import {
   smartReorganizeRealBrowser,
   cleanRealBrowserTitles,
   restoreBrowserBackup,
+  unifyRealBrowsers,
 } from './browserFolders.js';
 
 const upload = multer({
@@ -1198,6 +1199,18 @@ app.post('/api/browser-folders/:browser/clean-titles', async (req, res) => {
   } catch (err) {
     res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
       error: err?.message || '批量净化书签名称失败',
+      code: err?.code || 'ERROR',
+    });
+  }
+});
+
+app.post('/api/browser-folders/unify', async (req, res) => {
+  try {
+    const result = await unifyRealBrowsers(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err?.code === 'BROWSER_RUNNING' ? 409 : 400).json({
+      error: err?.message || '双端统一 Edge 与 Chrome 收藏夹失败',
       code: err?.code || 'ERROR',
     });
   }

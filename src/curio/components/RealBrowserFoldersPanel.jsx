@@ -186,6 +186,14 @@ export function RealBrowserFoldersPanel({
     await runMutation((opts) => api.cleanBrowserTitles(browser, opts));
   };
 
+  const handleUnifyBrowsers = async () => {
+    const ok = window.confirm(
+      '确定将 Edge 与 Chrome 收藏夹无损合并并完全统一吗？\n\n将取 Edge ∪ Chrome 全部唯一书签并集（零丢失），按统一的 7 大目录结构与精简命名写入双端；写入前会自动备份 Edge 与 Chrome 原书签，随时可一键还原。'
+    );
+    if (!ok) return;
+    await runMutation((opts) => api.unifyBrowsers(opts));
+  };
+
   const handleRestoreBackup = async (backupName) => {
     if (!window.confirm(`确定将 ${treeData?.name} 收藏夹还原到备份 ${backupName} 吗？`)) return;
     setShowBackups(false);
@@ -383,6 +391,16 @@ export function RealBrowserFoldersPanel({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              disabled={busy || !treeData}
+              onClick={handleUnifyBrowsers}
+              className="h-8.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <ArrowsLeftRight size={13} weight="bold" />
+              <span>统一 Edge & Chrome</span>
+            </button>
+
             <button
               type="button"
               disabled={busy || !treeData}

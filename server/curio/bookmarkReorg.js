@@ -81,6 +81,13 @@ function classifyBookmark(item) {
   const title = (item.name || '').toLowerCase();
   const hay = `${title} ${url}`;
 
+  // 0. Idempotency guard: if already placed inside a canonical 7-pillar folder/subfolder, preserve it!
+  for (const p of PILLAR_ORDER) {
+    if (pathStr.includes(p.name) && p.subs.includes(folder)) {
+      return [p.name, folder];
+    }
+  }
+
   // 1. Explicit Learning & Entertainment folders first (even if nested under 研究生 in Edge!)
   if (folder === '学习') {
     if (/(github\.com|gitee\.com)/i.test(url)) return ['开发与开源仓库', 'GitHub 开源项目'];
@@ -419,6 +426,64 @@ export function buildReorganizedBookmarksData(originalData) {
       titlesRenamedCount: titleCleanStats.renamedCount,
       titlesSample: titleCleanStats.samples,
       tree: summaryTree,
+    },
+  };
+}
+
+/**
+ * Merge Edge and Chrome bookmarks losslessly (union of all unique URLs from both browsers),
+ * reorganize into the unified 7-pillar folder tree, and clean all titles with V2 rules.
+ * Guarantees zero link loss: afterUnique === |Edge ∪ Chrome|.
+ */
+export function buildUnifiedBookmarksData(edgeJson, chromeJson) {
+  const edgeItems = collectAllBookmarks(edgeJson);
+  const chromeItems = collectAllBookmarks(chromeJson);
+
+  const edgeUrls = new Set(edgeItems.map((i) => normalizeBookmarkUrl(i.url)).filter(Boolean));
+  const chromeUrls = new Set(chromeItems.map((i) => normalizeBookmarkUrl(i.url)).filter(Boolean));
+  const unionUrls = new Set([...edgeUrls, ...chromeUrls]);
+
+  let sharedCount = 0;
+  let edgeOnlyCount = 0;
+  let chromeOnlyCount = 0;
+  for (const u of edgeUrls) {
+    if (chromeUrls.has(u)) sharedCount += 1;
+    else edgeOnlyCount += 1;
+  }
+  for (const u of chromeUrls) {
+    if (!edgeUrls.has(u)) chromeOnlyCount += 1;
+  }
+
+  // Deep-clone Edge as base and append Chrome's root children so every folder path & timestamp is preserved
+  const merged = JSON.parse(JSON.stringify(edgeJson));
+  for (const rootKey of ['bookmark_bar', 'other', 'synced']) {
+    const srcChildren = chromeJson?.roots?.[rootKey]?.children;
+    if (!Array.isArray(srcChildren) || srcChildren.length === 0) continue;
+    if (!merged.roots[rootKey]) {
+      merged.roots[rootKey] = JSON.parse(JSON.stringify(chromeJson.roots[rootKey]));
+    } else {
+      if (!Array.isArray(merged.roots[rootKey].children)) merged.roots[rootKey].children = [];
+      merged.roots[rootKey].children.push(...JSON.parse(JSON.stringify(srcChildren)));
+    }
+  }
+
+  const { data, stats } = buildReorganizedBookmarksData(merged);
+  if (stats.afterUnique !== unionUrls.size) {
+    throw new Error(
+      `双端合并安全校验失败：Edge ∪ Chrome 唯一链接应为 ${unionUrls.size} 条，实际 ${stats.afterUnique} 条，已中止写入！`
+    );
+  }
+
+  return {
+    data,
+    stats: {
+      ...stats,
+      edgeUnique: edgeUrls.size,
+      chromeUnique: chromeUrls.size,
+      sharedCount,
+      edgeOnlyCount,
+      chromeOnlyCount,
+      unionUnique: unionUrls.size,
     },
   };
 }
