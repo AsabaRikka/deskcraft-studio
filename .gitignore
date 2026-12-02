@@ -6,4 +6,8 @@ data/
 .env
 .env.*
 *.tsbuildinfo
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
 remote-agent/agent-config.json
