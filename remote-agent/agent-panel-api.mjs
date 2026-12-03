@@ -41,7 +41,6 @@ export function createPanelApiHandler({
   getCachedSshStatus,
   getCachedAutoStart,
   setCachedAutoStart,
-  clipboardBridge,
   recentLogs,
   addLog,
   restartHttpListener,
@@ -86,7 +85,6 @@ export function createPanelApiHandler({
           agentDir,
           bundleVersion: manifest.version,
           bundleFileCount: manifest.fileCount,
-          lastClipboard: clipboardBridge.getLastSnapshot(),
           logs: recentLogs,
         });
       }
@@ -437,7 +435,6 @@ export function createPanelApiHandler({
           allowTerminal: body.allowTerminal !== undefined ? Boolean(body.allowTerminal) : config.allowTerminal,
           allowAllDrives: body.allowAllDrives !== undefined ? Boolean(body.allowAllDrives) : config.allowAllDrives,
           webdavEnabled: body.webdavEnabled !== undefined ? Boolean(body.webdavEnabled) : config.webdavEnabled,
-          clipboardSync: body.clipboardSync !== undefined ? Boolean(body.clipboardSync) : config.clipboardSync,
           allowedRoots: Array.isArray(body.allowedRoots) ? body.allowedRoots.filter(Boolean) : config.allowedRoots,
         });
         sendJson(res, 200, { ok: true, config: nextCfg, restarting: portChanged });
@@ -505,7 +502,7 @@ export function createPanelApiHandler({
         const peerName = String(body.name || infoData.nodeName || host).trim();
         const peers = (config.peers || []).filter((p) => !(p.host === host && Number(p.port) === port));
         peers.push({ name: peerName, host, port, token });
-        const nextCfg = await updateConfig({ ...config, peers, clipboardSync: true });
+        const nextCfg = await updateConfig({ ...config, peers });
 
         const net = getNetworkAddresses();
         const myHost = net.tailscale[0]?.ip || net.lan[0]?.ip || net.hostname;

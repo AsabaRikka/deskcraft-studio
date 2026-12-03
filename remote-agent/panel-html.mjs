@@ -204,10 +204,6 @@ export function renderPanelHtml() {
             <input id="allowAllDrives" type="checkbox" style="width:18px;height:18px;cursor:pointer;" />
           </div>
           <div class="switch-row">
-            <div><div class="title">跨电脑无缝剪贴板双向同步</div><div class="desc">Ctrl+C 文字与截图自动推送至已配对电脑</div></div>
-            <input id="clipboardSync" type="checkbox" style="width:18px;height:18px;cursor:pointer;" />
-          </div>
-          <div class="switch-row">
             <div><div class="title">开启 WebDAV 备用盘符服务</div><div class="desc">无法使用 SMB 445 端口时的兜底方案</div></div>
             <input id="webdavEnabled" type="checkbox" style="width:18px;height:18px;cursor:pointer;" />
           </div>
@@ -293,7 +289,6 @@ export function renderPanelHtml() {
         document.getElementById('allowWrite').checked = !!c.allowWrite;
         document.getElementById('allowTerminal').checked = c.allowTerminal !== false;
         document.getElementById('allowAllDrives').checked = !!c.allowAllDrives;
-        document.getElementById('clipboardSync').checked = c.clipboardSync !== false;
         document.getElementById('webdavEnabled').checked = c.webdavEnabled !== false;
         document.getElementById('statusText').textContent = '运行中 · 端口 ' + c.port + ' · v' + (data.bundleVersion || '');
         document.getElementById('dirHint').textContent = '节点目录：' + data.agentDir + ' · PID #' + data.pid;
@@ -496,7 +491,6 @@ export function renderPanelHtml() {
             allowWrite: document.getElementById('allowWrite').checked,
             allowTerminal: document.getElementById('allowTerminal').checked,
             allowAllDrives: document.getElementById('allowAllDrives').checked,
-            clipboardSync: document.getElementById('clipboardSync').checked,
             webdavEnabled: document.getElementById('webdavEnabled').checked,
           }),
         });

@@ -37,7 +37,6 @@ export function createRemoteApiHandler({
   getConfig,
   updateConfig,
   agentFs,
-  clipboardBridge,
   addLog,
 }) {
   function checkRemoteAuth(req, urlObj) {
@@ -141,7 +140,6 @@ export function createRemoteApiHandler({
           allowWrite: config.allowWrite,
           allowTerminal: config.allowTerminal,
           allowAllDrives: config.allowAllDrives,
-          clipboardSync: config.clipboardSync,
           peerCount: (config.peers || []).length,
           network: net,
           system: sys,
@@ -156,7 +154,7 @@ export function createRemoteApiHandler({
         if (!host || !token) return sendJson(res, 400, { error: '参数缺失' });
         const peers = (config.peers || []).filter((p) => !(p.host === host && Number(p.port) === port));
         peers.push({ name: String(body.name || host), host, port, token });
-        await updateConfig({ ...config, peers, clipboardSync: true });
+        await updateConfig({ ...config, peers });
         addLog('POST', '/agent/pair-peer', 200, req.socket?.remoteAddress);
         return sendJson(res, 200, { ok: true, peerCount: peers.length });
       }
@@ -179,7 +177,7 @@ export function createRemoteApiHandler({
           installDir: String(body.installDir || ''),
           bundleVersion: String(body.bundleVersion || ''),
         });
-        await updateConfig({ ...config, peers, clipboardSync: true });
+        await updateConfig({ ...config, peers });
         syncRemoteToMainDeskCraft({ name: nodeName, host, port, token }).catch(() => {});
 
         if (body.smbReady && body.smbPassword && Array.isArray(body.smbShares) && body.smbShares.length > 0) {
@@ -241,18 +239,6 @@ export function createRemoteApiHandler({
         sendJson(res, 200, result);
         if (body.restart !== false) scheduleSilentHotRestart(agentDir, 700);
         return;
-      }
-
-      if (pathname === '/agent/clipboard' && req.method === 'GET') {
-        return sendJson(res, 200, { enabled: config.clipboardSync, snapshot: clipboardBridge.getLastSnapshot() });
-      }
-
-      if (pathname === '/agent/clipboard' && req.method === 'POST') {
-        if (!config.clipboardSync) return sendJson(res, 200, { ok: false, reason: 'clipboard sync paused' });
-        const body = await readJsonBody(req);
-        const result = clipboardBridge.applyIncoming(body);
-        if (result.applied) addLog('←CLIP', `${body.from || 'peer'} (${body.kind})`, 200, req.socket?.remoteAddress);
-        return sendJson(res, 200, { ok: true, ...result });
       }
 
       if (pathname === '/agent/terminal/exec' && req.method === 'POST') {

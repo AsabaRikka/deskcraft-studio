@@ -11,7 +11,6 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { renderPanelHtml } from './panel-html.mjs';
-import { createClipboardBridge } from './clipboard-sync.mjs';
 import { createWebDavHandler } from './webdav.mjs';
 import { SMB_USERNAME, getLocalSmbShares } from './smb-mount.mjs';
 import { getLocalSshStatus } from './ssh-setup.mjs';
@@ -62,7 +61,6 @@ async function loadConfig() {
       smbUser: parsed.smbUser || SMB_USERNAME,
       smbPassword: parsed.smbPassword || '',
       allowedRoots: Array.isArray(parsed.allowedRoots) ? parsed.allowedRoots : [],
-      clipboardSync: parsed.clipboardSync !== false,
       autoSyncFromMaster: parsed.autoSyncFromMaster !== false,
       updateSource: parsed.updateSource && parsed.updateSource.host ? parsed.updateSource : null,
       peers: Array.isArray(parsed.peers) ? parsed.peers : [],
@@ -81,7 +79,6 @@ async function loadConfig() {
       smbUser: SMB_USERNAME,
       smbPassword: '',
       allowedRoots: [],
-      clipboardSync: true,
       autoSyncFromMaster: true,
       updateSource: null,
       peers: [],
@@ -147,7 +144,6 @@ async function getCachedAutoStart(force = false) {
   return cachedAutoStart;
 }
 
-const clipboardBridge = createClipboardBridge({ getConfig, onLog: addLog });
 const handleWebDav = createWebDavHandler({ getConfig, getSystemInfo: getSystemPathsAndDrives, onLog: addLog });
 const agentFs = createAgentFs({ getConfig });
 
@@ -165,7 +161,6 @@ const handlePanelApi = createPanelApiHandler({
   getCachedSshStatus,
   getCachedAutoStart,
   setCachedAutoStart: (v) => { cachedAutoStart = v; },
-  clipboardBridge,
   recentLogs,
   addLog,
   restartHttpListener,
@@ -176,7 +171,6 @@ const { handleBootstrap, handleAgentApi } = createRemoteApiHandler({
   getConfig,
   updateConfig,
   agentFs,
-  clipboardBridge,
   addLog,
 });
 
@@ -239,7 +233,6 @@ function startHttpListener(retryCount = 0) {
     }
   });
   server.listen(config.port, config.bindHost, () => {
-    clipboardBridge.start();
     getCachedSmbStatus(true).catch(() => {});
     getCachedSshStatus(true).catch(() => {});
     getCachedAutoStart(true).catch(() => {});

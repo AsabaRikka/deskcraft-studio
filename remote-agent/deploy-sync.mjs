@@ -7,7 +7,7 @@
  *      files directly via POST /agent/self-update and hot-restarts target's tray + engine silently.
  *   2. Zero-Touch SSH / Tailscale SSH Install: If target has SSH (port 22) open, pushes the live
  *      bootstrapper directly via SSH into `Documents\DeskCraft-Remote-Agent`, sets auto-start,
- *      pairs bidirectional clipboard & calls back master PC automatically.
+ *      pairs SMB/SSH & calls back master PC automatically.
  *   3. First-Time Universal Bootstrap: If target is a fresh Windows PC without SSH yet, generates a
  *      1-line PowerShell command (plus a clickable .bat on Desktop) served live from this PC. Running
  *      it ONCE installs into `Documents\DeskCraft-Remote-Agent` and pairs automatically — every future
@@ -285,7 +285,6 @@ $newCfg = [ordered]@{
   allowAllDrives = $true
   webdavEnabled = $true
   allowedRoots = @()
-  clipboardSync = $true
   autoSyncFromMaster = $true
   updateSource = [ordered]@{
     name = $masterName
@@ -469,7 +468,6 @@ export async function applySelfUpdate({ agentDir, files, masterPeer, getConfig, 
     peers: nextPeers,
     updateSource: nextUpdateSource,
     autoSyncFromMaster: cfg.autoSyncFromMaster !== false,
-    clipboardSync: true,
     webdavEnabled: cfg.webdavEnabled !== false,
   });
 
@@ -688,7 +686,7 @@ export async function deployOrUpdateTarget({
             installDir: data.installDir || '',
             bundleVersion: data.version || bundle.version,
           });
-          await saveConfig({ ...cfg, peers: nextPeers, clipboardSync: true });
+          await saveConfig({ ...cfg, peers: nextPeers });
           await syncRemoteToMainDeskCraft({ name: peerName, host: parsed.host, port: candidatePort, token: candidateToken });
           onLog?.('PUSH-UPD', `${peerName} (${parsed.host}) v${bundle.version}`, 200, parsed.host);
           return {
@@ -754,7 +752,7 @@ export async function deployOrUpdateTarget({
           token: presetTargetToken,
           installDir: 'Documents\\DeskCraft-Remote-Agent',
         }];
-        await saveConfig({ ...latestCfg, peers: nextPeers, clipboardSync: true });
+        await saveConfig({ ...latestCfg, peers: nextPeers });
       }
       await syncRemoteToMainDeskCraft({
         name: alreadyRegistered?.name || parsed.host,

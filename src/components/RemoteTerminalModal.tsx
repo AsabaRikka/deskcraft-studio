@@ -6,8 +6,6 @@ import {
   StopCircle,
   Trash,
   PaperPlaneRight,
-  ClipboardText,
-  ArrowDown,
 } from '@phosphor-icons/react';
 import type { RemoteHostEntry } from '../types';
 import { api } from '../api/client';
@@ -183,32 +181,6 @@ export function RemoteTerminalModal({
     }
   }
 
-  async function handlePushLocalClip() {
-    if (!activeHost) return;
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text) return onNotify('本机剪贴板为空', undefined, 'info');
-      await api.pushRemoteClipboard(activeHost.id, text);
-      onNotify(`已推送到 ${activeHost.name} 剪贴板`, text.slice(0, 48), 'success');
-    } catch (err) {
-      onNotify('推送剪贴板失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handlePullRemoteClip() {
-    if (!activeHost) return;
-    try {
-      const res = await api.getRemoteClipboard(activeHost.id);
-      if (!res.snapshot?.text) {
-        return onNotify(`${activeHost.name} 暂无可拉取的文本剪贴板`, undefined, 'info');
-      }
-      await navigator.clipboard.writeText(res.snapshot.text);
-      onNotify(`已拉取 ${activeHost.name} 剪贴板到本机`, res.snapshot.preview, 'success');
-    } catch (err) {
-      onNotify('拉取失败', (err as Error).message, 'error');
-    }
-  }
-
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
@@ -275,22 +247,6 @@ export function RemoteTerminalModal({
             >
               <TerminalWindow size={13} className="text-emerald-400" />
               <span>开原生终端</span>
-            </button>
-            <button
-              onClick={handlePushLocalClip}
-              title="将本机当前剪贴板文字发送到对方电脑"
-              className="px-2.5 py-1.5 rounded-lg bg-white/6 hover:bg-white/12 border border-white/10 text-[11.5px] font-medium text-slate-200 flex items-center gap-1 cursor-pointer"
-            >
-              <ClipboardText size={13} className="text-sky-400" />
-              <span>推剪贴板</span>
-            </button>
-            <button
-              onClick={handlePullRemoteClip}
-              title="把对方电脑最新剪贴板文字拉取到本机"
-              className="px-2.5 py-1.5 rounded-lg bg-white/6 hover:bg-white/12 border border-white/10 text-[11.5px] font-medium text-slate-200 flex items-center gap-1 cursor-pointer"
-            >
-              <ArrowDown size={13} className="text-emerald-400" />
-              <span>拉剪贴板</span>
             </button>
             <button
               onClick={() => setLines([])}

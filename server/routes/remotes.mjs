@@ -294,29 +294,4 @@ export function registerRemoteRoutes(app) {
       res.status(400).json({ error: err.message });
     }
   });
-
-  app.get('/api/remotes/:id/clipboard', async (req, res) => {
-    try {
-      const remote = await getRemoteHostById(req.params.id);
-      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
-      const data = await agentRequest(remote, '/agent/clipboard');
-      res.json(data);
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/remotes/:id/clipboard', async (req, res) => {
-    try {
-      const remote = await getRemoteHostById(req.params.id);
-      if (!remote) return res.status(404).json({ error: '远程节点不存在' });
-      const data = await agentRequest(remote, '/agent/clipboard', {
-        method: 'POST',
-        body: req.body || {},
-      });
-      res.json(data);
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
 }

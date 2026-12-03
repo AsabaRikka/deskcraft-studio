@@ -492,32 +492,6 @@ Start-Sleep -Milliseconds 850
               </Grid>
             </Border>
 
-            <!-- Row 4: Seamless Bidirectional Clipboard -->
-            <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" Margin="0,0,0,7" ClipToBounds="True">
-              <Grid>
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="*"/>
-                  <RowDefinition Height="3"/>
-                </Grid.RowDefinitions>
-                <Grid Grid.Row="0" Margin="12,9,10,8">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="✦" Foreground="#6366F1" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                    <TextBlock Text="无缝双向剪贴板" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
-                  </StackPanel>
-                  <TextBlock x:Name="txtPeerSummary" Grid.Column="1" Text="未配对" FontSize="11.5" Foreground="#059669" VerticalAlignment="Center" Margin="0,0,10,0" MaxWidth="145" TextTrimming="CharacterEllipsis"/>
-                  <CheckBox x:Name="chkClip" Grid.Column="2" Style="{StaticResource PillToggle}" VerticalAlignment="Center"/>
-                </Grid>
-                <Border Grid.Row="1" Background="#F1F5F9">
-                  <Border x:Name="barClip" Background="#22C55E" HorizontalAlignment="Left" Width="396"/>
-                </Border>
-              </Grid>
-            </Border>
-
             <!-- Row 4: Sync & Update Controls -->
             <Border Background="White" BorderBrush="#E9EDF2" BorderThickness="1" CornerRadius="11" ClipToBounds="True">
               <Grid>
@@ -714,9 +688,6 @@ $txtSshState    = $win.FindName('txtSshState')
 $btnPairSsh     = $win.FindName('btnPairSsh')
 $btnOpenSsh     = $win.FindName('btnOpenSsh')
 $barSsh         = $win.FindName('barSsh')
-$txtPeerSummary = $win.FindName('txtPeerSummary')
-$chkClip        = $win.FindName('chkClip')
-$barClip        = $win.FindName('barClip')
 $txtVerRow      = $win.FindName('txtVerRow')
 $btnPushAll     = $win.FindName('btnPushAll')
 $btnCopyBoot    = $win.FindName('btnCopyBoot')
@@ -920,7 +891,6 @@ function Refresh-PanelData {
   $txtVerRow.Text = "节点版本同步 ($verStr)"
 
   $script:suppressToggleEvents = $true
-  $chkClip.IsChecked = [bool]$c.clipboardSync
   $chkAuto.IsChecked = [bool]$st.autoStart
   $txtName.Text = [string]$c.nodeName
   $txtPort.Text = [string]$c.port
@@ -931,16 +901,9 @@ function Refresh-PanelData {
   $chkDav.IsChecked = if ($null -ne $c.webdavEnabled) { [bool]$c.webdavEnabled } else { $true }
   $script:suppressToggleEvents = $false
 
-  $barClip.Width = if ($c.clipboardSync) { 396 } else { 0 }
-
   if ($c.peers -and $c.peers.Count -gt 0) {
     $p0 = $c.peers[0]
-    $txtPeerSummary.Text = "已配对 $($p0.name) ($($p0.host))"
-    $txtPeerSummary.Foreground = $bc.ConvertFrom('#059669')
     if (-not $txtTarget.Text.Trim()) { $txtTarget.Text = [string]$p0.host }
-  } else {
-    $txtPeerSummary.Text = '尚未配对电脑'
-    $txtPeerSummary.Foreground = $bc.ConvertFrom('#94A3B8')
   }
 
   # Render Disk Progress Rows
@@ -1106,14 +1069,6 @@ $btnCopyBoot.Add_Click({
     [System.Windows.Clipboard]::SetText([string]$r.oneLineCmd)
     Show-Feedback '✓ 已复制首次安装命令，粘贴到新电脑 PowerShell 运行一次即可自动装入 Documents 并配对！'
   } else { Show-Feedback '获取安装命令失败' $true }
-})
-
-$chkClip.Add_Click({
-  if ($script:suppressToggleEvents) { return }
-  $on = [bool]$chkClip.IsChecked
-  $null = Invoke-PanelApi -Path '/panel-api/config' -Method 'PUT' -Body @{ clipboardSync = $on }
-  $barClip.Width = if ($on) { 396 } else { 0 }
-  Show-Feedback $(if ($on) { '✓ 已开启跨电脑无缝双向剪贴板' } else { '已暂停剪贴板自动同步' })
 })
 
 $chkAuto.Add_Click({

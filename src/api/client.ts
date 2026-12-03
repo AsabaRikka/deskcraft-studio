@@ -74,20 +74,6 @@ export const api = {
     );
   },
 
-  getRemoteClipboard(id: string) {
-    return request<{
-      enabled: boolean;
-      snapshot: { kind: string; preview: string; text?: string; from?: string; updatedAt?: number } | null;
-    }>(`/api/remotes/${encodeURIComponent(id)}/clipboard`);
-  },
-
-  pushRemoteClipboard(id: string, text: string) {
-    return request<{ ok: boolean; applied?: boolean }>(
-      `/api/remotes/${encodeURIComponent(id)}/clipboard`,
-      { method: 'POST', body: JSON.stringify({ kind: 'text', text, from: 'DeskCraft Web' }) }
-    );
-  },
-
   deployRemoteTarget(payload: { target: string; mountDrive?: string }) {
     return request<{
       ok: boolean;
