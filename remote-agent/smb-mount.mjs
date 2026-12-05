@@ -285,16 +285,48 @@ export async function mountPeerSmbDrives({
     $smbPass = '${escPass}'
     $shares = '${sharesJson.replace(/'/g, "''")}' | ConvertFrom-Json
 
-    # 1. Remove any stale slow WebDAV drive pointing to this same host
+    # 1. Remove any stale slow WebDAV drive pointing to this same host (both http://host:port/dav and \\host@port formats + Explorer MountPoints2 ghost cache!)
     if (${removeWebDav ? '$true' : '$false'}) {
+      $escapedHost = [regex]::Escape($remoteHost)
+      $removedDavLetters = New-Object System.Collections.Generic.List[string]
       $netLines = @(net use 2>$null)
       foreach ($line in $netLines) {
-        if ($line -match '([A-Z]):\\s+\\\\\\\\' + [regex]::Escape($remoteHost) + '@\\d+') {
-          $oldLtr = $Matches[1]
-          net use "$($oldLtr):" /delete /y 2>$null | Out-Null
+        if ($line -match "([A-Z]):\\s+(?:https?://$escapedHost(?::\\d+)?/dav|\\\\\\\\$escapedHost@\\d+)") {
+          $oldLtr = $Matches[1].ToUpper()
+          & net.exe use "$($oldLtr):" /delete /y 2>$null | Out-Null
+          Remove-Item "HKCU:\\Network\\$oldLtr" -Recurse -Force -ErrorAction SilentlyContinue
+          $removedDavLetters.Add($oldLtr)
         }
       }
+      Get-ChildItem 'HKCU:\\Network' -ErrorAction SilentlyContinue | ForEach-Object {
+        $rp = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).RemotePath
+        if ($rp -and ($rp -match "https?://$escapedHost(?::\\d+)?/dav|\\\\\\\\$escapedHost@\\d+")) {
+          $oldLtr = $_.PSChildName.ToUpper()
+          & net.exe use "$($oldLtr):" /delete /y 2>$null | Out-Null
+          Remove-Item $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue
+          $removedDavLetters.Add($oldLtr)
+        }
+      }
+      $mpBase = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2'
+      Get-ChildItem -LiteralPath $mpBase -ErrorAction SilentlyContinue | Where-Object {
+        $_.PSChildName -like "*$remoteHost*dav*" -or $_.PSChildName -like "*$remoteHost@*"
+      } | ForEach-Object {
+        Remove-Item -LiteralPath $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      if ($removedDavLetters.Count -gt 0) {
+        try {
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class DcShDav { [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern void SHChangeNotify(int wEventId, uint uFlags, string dwItem1, string dwItem2); }' -ErrorAction SilentlyContinue
+          foreach ($rl in ($removedDavLetters | Select-Object -Unique)) {
+            [DcShDav]::SHChangeNotify(0x00000080, 0x0005, "$($rl):\\", $null)
+          }
+          [DcShDav]::SHChangeNotify(0x08000000, 0x0000, $null, $null)
+        } catch {}
+      }
     }
+
+    # 1.5 Store permanent Windows Credential Manager entry so reboot auto-reconnects silently
+    & cmdkey.exe "/delete:$remoteHost" 2>$null | Out-Null
+    & cmdkey.exe "/add:$remoteHost" "/user:$remoteHost\\$smbUser" "/pass:$smbPass" 2>$null | Out-Null
 
     # 2. Discover currently used drive letters & any existing mappings to this host's DC_* shares
     $usedLetters = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -333,21 +365,28 @@ export async function mountPeerSmbDrives({
       }
       if (-not $targetLetter) { continue }
 
-      $out = net use "$($targetLetter):" "$unc" "$smbPass" "/user:$remoteHost\\$smbUser" /persistent:yes 2>&1
+      $out = & net.exe use "$($targetLetter):" "$unc" "$smbPass" "/user:$remoteHost\\$smbUser" /persistent:yes 2>&1
       if ($LASTEXITCODE -ne 0) {
         # Handle Windows Error 1219 (multiple credentials to same IP, e.g. user already mounted another share on that IP):
         # First try Tailscale MagicDNS hostname so existing shares on the IP stay 100% untouched!
         if (($out -join ' ') -match '1219') {
           $altHost = ($remoteName -replace '[^A-Za-z0-9\\-]', '')
           if ($altHost -and ($altHost.ToLower() -ne $remoteHost.ToLower())) {
+            & cmdkey.exe "/add:$altHost" "/user:$altHost\\$smbUser" "/pass:$smbPass" 2>$null | Out-Null
             $altUnc = "\\\\$altHost\\$($sh.share)"
-            $out = net use "$($targetLetter):" "$altUnc" "$smbPass" "/user:$altHost\\$smbUser" /persistent:yes 2>&1
+            $out = & net.exe use "$($targetLetter):" "$altUnc" "$smbPass" "/user:$altHost\\$smbUser" /persistent:yes 2>&1
             if ($LASTEXITCODE -eq 0) { $unc = $altUnc }
           }
         }
       }
       if ($LASTEXITCODE -eq 0) {
         $label = "$remoteName · $($sh.letter)盘"
+        try {
+          $uncHost = ($unc -replace '^\\\\\\\\', '').Split('\\')[0]
+          $mpKey = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##$uncHost#$($sh.share)"
+          if (-not (Test-Path $mpKey)) { New-Item -Path $mpKey -Force | Out-Null }
+          Set-ItemProperty -Path $mpKey -Name '_LabelFromReg' -Value $label -Force -ErrorAction SilentlyContinue
+        } catch {}
         try { $shell.NameSpace("$($targetLetter):\\").Self.Name = $label } catch {}
         $freeGB = 0; $totalGB = 0
         try {
@@ -407,14 +446,22 @@ $used = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordi
 Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Name.Length -eq 1) { [void]$used.Add($_.Name.ToUpper()) } }
 $pool = @('R','S','T','U','V','W','Y','P','Q','M','N','O')
 $shell = New-Object -ComObject Shell.Application
+& cmdkey.exe "/delete:$remoteHost" 2>$null | Out-Null
+& cmdkey.exe "/add:$remoteHost" "/user:$remoteHost\\$smbUser" "/pass:$smbPass" 2>$null | Out-Null
 foreach ($sh in $shares) {
   $ltr = ($pool | Where-Object { -not $used.Contains($_) } | Select-Object -First 1)
   if (-not $ltr) { continue }
   [void]$used.Add($ltr)
   $unc = "\\\\$remoteHost\\$($sh.share)"
-  net use "$($ltr):" "$unc" "$smbPass" "/user:$remoteHost\\$smbUser" /persistent:yes
+  & net.exe use "$($ltr):" "$unc" "$smbPass" "/user:$remoteHost\\$smbUser" /persistent:yes
   if ($LASTEXITCODE -eq 0) {
-    try { $shell.NameSpace("$($ltr):\\").Self.Name = "$remoteName · $($sh.letter)盘" } catch {}
+    $lbl = "$remoteName · $($sh.letter)盘"
+    try {
+      $mpKey = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##$remoteHost#$($sh.share)"
+      if (-not (Test-Path $mpKey)) { New-Item -Path $mpKey -Force | Out-Null }
+      Set-ItemProperty -Path $mpKey -Name '_LabelFromReg' -Value $lbl -Force -ErrorAction SilentlyContinue
+    } catch {}
+    try { $shell.NameSpace("$($ltr):\\").Self.Name = $lbl } catch {}
   }
 }
 Start-Process explorer.exe 'shell:MyComputerFolder'
