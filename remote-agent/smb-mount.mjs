@@ -307,12 +307,17 @@ export async function mountPeerSmbDrives({
           $removedDavLetters.Add($oldLtr)
         }
       }
-      $mpBase = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2'
-      Get-ChildItem -LiteralPath $mpBase -ErrorAction SilentlyContinue | Where-Object {
-        $_.PSChildName -like "*$remoteHost*dav*" -or $_.PSChildName -like "*$remoteHost@*"
-      } | ForEach-Object {
-        Remove-Item -LiteralPath $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue
-      }
+      try {
+        $mpReg = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2', $true)
+        if ($mpReg) {
+          foreach ($subName in @($mpReg.GetSubKeyNames())) {
+            if ($subName -like "*$remoteHost*dav*" -or $subName -like "*$remoteHost@*") {
+              $mpReg.DeleteSubKeyTree($subName, $false)
+            }
+          }
+          $mpReg.Close()
+        }
+      } catch {}
       if ($removedDavLetters.Count -gt 0) {
         try {
           Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class DcShDav { [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern void SHChangeNotify(int wEventId, uint uFlags, string dwItem1, string dwItem2); }' -ErrorAction SilentlyContinue
