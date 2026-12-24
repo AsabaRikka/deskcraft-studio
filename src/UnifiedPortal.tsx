@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import type { SuiteId } from './components/SuiteSwitcher';
+import type { SuiteId } from './components/layout/SuiteSwitcher';
 
 const DeskCraftApp = lazy(() => import('./App'));
 const CurioApp = lazy(() => import('./curio/App.jsx'));

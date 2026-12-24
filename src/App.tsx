@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { WarningCircle, ArrowsClockwise } from '@phosphor-icons/react';
 import type {
@@ -8,58 +8,45 @@ import type {
   FileViewMode,
   GridLayoutMode,
   ProcessItem,
-  ProcessPriority,
-  ProcessScanResult,
-  RemoteHostEntry,
   SoftwareItem,
   SortMode,
   ToastMessage,
-  WorkspaceEntry,
-  WorkspaceScanResult,
 } from './types';
 import { api } from './api/client';
-import { FILE_CATEGORY_META } from './utils/format';
 import { canEditInBrowser, canPreviewInBrowser } from './utils/fileCapabilities';
 import { useDesktopClipboard } from './hooks/useDesktopClipboard';
-import { Sidebar } from './components/Sidebar';
-import { TopBar } from './components/TopBar';
-import { FileShelvesView } from './components/FileShelvesView';
-import { FileGridView } from './components/FileGridView';
-import { StorageTreemapView } from './components/StorageTreemapView';
-import { DeepSearchPanel } from './components/DeepSearchPanel';
-import { FileWorkbenchModal } from './components/FileWorkbenchModal';
-import { SoftwareHubView } from './components/SoftwareHubView';
-import { ProcessManagerView } from './components/ProcessManagerView';
-import { InspectorDrawer } from './components/InspectorDrawer';
-import { OrganizeModal } from './components/OrganizeModal';
-import { AddFolderModal } from './components/AddFolderModal';
-import { CreateShelfModal } from './components/CreateShelfModal';
-import { RemoteTerminalModal } from './components/RemoteTerminalModal';
-import { CommandPalette } from './components/CommandPalette';
-import { ToastHost } from './components/ToastHost';
+import { useDeskCraftData } from './hooks/useDeskCraftData';
+import { useDeskCraftActions } from './hooks/useDeskCraftActions';
+import { Sidebar } from './components/layout/Sidebar';
+import { TopBar } from './components/layout/TopBar';
+import { ToastHost } from './components/layout/ToastHost';
+import type { SuiteId } from './components/layout/SuiteSwitcher';
+import { FileShelvesView } from './components/files/FileShelvesView';
+import { FileGridView } from './components/files/FileGridView';
+import { StorageTreemapView } from './components/files/StorageTreemapView';
+import { DeepSearchPanel } from './components/files/DeepSearchPanel';
+import { InspectorDrawer } from './components/files/InspectorDrawer';
 import { SelectionActionDock } from './components/files/SelectionActionDock';
 import { FileItemContextMenu, BlankAreaContextMenu } from './components/files/FileContextMenus';
+import { FileWorkbenchModal } from './components/workbench/FileWorkbenchModal';
+import { SoftwareHubView } from './components/system/SoftwareHubView';
+import { ProcessManagerView } from './components/system/ProcessManagerView';
+import { OrganizeModal } from './components/modals/OrganizeModal';
+import { AddFolderModal } from './components/modals/AddFolderModal';
+import { CreateShelfModal } from './components/modals/CreateShelfModal';
+import { RemoteTerminalModal } from './components/modals/RemoteTerminalModal';
+import { CommandPalette } from './components/modals/CommandPalette';
 import { CreateFileModal } from './components/modals/CreateFileModal';
-import type { SuiteId } from './components/SuiteSwitcher';
 
 interface DeskCraftAppProps {
   onSwitchSuite?: (target: SuiteId) => void;
 }
 
 export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('deskcraft-theme');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    localStorage.getItem('deskcraft-theme') === 'dark' ? 'dark' : 'light'
+  );
 
-  const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
-  const [remoteHosts, setRemoteHosts] = useState<RemoteHostEntry[]>([]);
-  const [knownPaths, setKnownPaths] = useState({
-    desktop: '',
-    downloads: '',
-    documents: '',
-    pictures: '',
-  });
   const [activeTab, setActiveTab] = useState<string>('desktop');
   const [subPath, setSubPath] = useState<string>('');
   const [viewMode, setViewMode] = useState<FileViewMode>('grid');
@@ -71,38 +58,21 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     return 'medium';
   });
   const [sortMode, setSortMode] = useState<SortMode>('mtime');
-  const [blankContextMenu, setBlankContextMenu] = useState<{ x: number; y: number } | null>(null);
 
-  // Deep recursive search across subfolders & all mounted folders
+  // Deep recursive search state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScope, setSearchScope] = useState<'all' | 'current'>('all');
   const [searchContent, setSearchContent] = useState(false);
   const [searchCategory, setSearchCategory] = useState<'all' | FileCategory>('all');
-  const [deepResults, setDeepResults] = useState<DeepSearchHit[]>([]);
-  const [deepSearching, setDeepSearching] = useState(false);
 
-  const [scan, setScan] = useState<WorkspaceScanResult | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const [classifying, setClassifying] = useState(false);
-
-  const [softwareApps, setSoftwareApps] = useState<SoftwareItem[]>([]);
-  const [loadingSoftware, setLoadingSoftware] = useState(false);
-
-  const [processData, setProcessData] = useState<ProcessScanResult | null>(null);
-  const [loadingProcesses, setLoadingProcesses] = useState(false);
-  const [autoRefreshProcesses, setAutoRefreshProcesses] = useState(true);
-  const [cpuHistory, setCpuHistory] = useState<number[]>([]);
-  const [memHistory, setMemHistory] = useState<number[]>([]);
-
+  // Active item & overlay states
   const [selectedFile, setSelectedFile] = useState<FileItem | null>(null);
-  const [workbenchState, setWorkbenchState] = useState<{ file: FileItem; mode: 'preview' | 'edit' } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: FileItem } | null>(null);
-  const clickTimerRef = useRef<number | null>(null);
-  const scanCacheRef = useRef<Map<string, WorkspaceScanResult>>(new Map());
-  const softwareLoadedRef = useRef(false);
   const [selectedApp, setSelectedApp] = useState<SoftwareItem | null>(null);
   const [selectedProc, setSelectedProc] = useState<ProcessItem | null>(null);
+  const [workbenchState, setWorkbenchState] = useState<{ file: FileItem; mode: 'preview' | 'edit' } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: FileItem } | null>(null);
+  const [blankContextMenu, setBlankContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
 
   const [showAddFolder, setShowAddFolder] = useState(false);
   const [showOrganize, setShowOrganize] = useState(false);
@@ -110,7 +80,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   const [showCreateFile, setShowCreateFile] = useState(false);
   const [remoteTerminalTarget, setRemoteTerminalTarget] = useState<{ hostId: string; cwd?: string } | null>(null);
   const [showCommand, setShowCommand] = useState(false);
-
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const notify = useCallback(
@@ -129,7 +98,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     []
   );
 
-  // Sync theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') root.classList.add('dark');
@@ -137,7 +105,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     localStorage.setItem('deskcraft-theme', theme);
   }, [theme]);
 
-  // Global Ctrl+K shortcut
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -149,203 +116,43 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     return () => window.removeEventListener('keydown', handleKey);
   }, []);
 
-  const loadBootstrap = useCallback(async () => {
-    try {
-      const res = await api.bootstrap();
-      setWorkspaces(res.workspaces);
-      setRemoteHosts(res.remoteHosts || []);
-      setKnownPaths(res.knownPaths);
-    } catch (err) {
-      notify('连接本地服务失败', (err as Error).message, 'error');
-    }
-  }, [notify]);
+  const data = useDeskCraftData({
+    activeTab,
+    subPath,
+    sortMode,
+    searchQuery,
+    searchScope,
+    searchCategory,
+    searchContent,
+    setSelectedFile,
+    setSelectedApp,
+    setSelectedProc,
+    notify,
+  });
 
-  const loadWorkspaceScan = useCallback(async (workspaceId: string, nextSubPath = '') => {
-    const cacheKey = `${workspaceId}::${nextSubPath}`;
-    const cached = scanCacheRef.current.get(cacheKey);
-    if (cached) {
-      // Instant 0ms stale-while-revalidate display!
-      setScan(cached);
-      setScanError(null);
-      setScanning(false);
-    } else {
-      setScanning(true);
-      setScanError(null);
-    }
-    try {
-      const data = await api.scanWorkspace(workspaceId, nextSubPath);
-      scanCacheRef.current.set(cacheKey, data);
-      if (scanCacheRef.current.size > 24) {
-        const firstKey = scanCacheRef.current.keys().next().value;
-        if (firstKey) scanCacheRef.current.delete(firstKey);
-      }
-      setScan(data);
-      setSelectedFile((prev) =>
-        prev ? data.items.find((i) => i.path === prev.path) || null : null
-      );
-    } catch (err) {
-      if (!cached) setScanError((err as Error).message);
-    } finally {
-      setScanning(false);
-    }
-  }, []);
-
-  const loadSoftware = useCallback(
-    async (refresh = false) => {
-      setLoadingSoftware(true);
-      try {
-        const res = await api.listSoftware(refresh);
-        setSoftwareApps(res.apps);
-        setSelectedApp((prev) =>
-          prev ? res.apps.find((a) => a.id === prev.id) || null : null
-        );
-      } catch (err) {
-        notify('扫描本机软件失败', (err as Error).message, 'error');
-      } finally {
-        setLoadingSoftware(false);
-      }
-    },
-    [notify]
-  );
-
-  const loadProcesses = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoadingProcesses(true);
-      try {
-        const res = await api.listProcesses();
-        setProcessData(res);
-        setCpuHistory((prev) => [...prev.slice(-19), res.system.cpuPercent]);
-        setMemHistory((prev) => [...prev.slice(-19), res.system.memoryPercent]);
-        setSelectedProc((prev) =>
-          prev ? res.processes.find((p) => p.pid === prev.pid) || null : null
-        );
-      } catch (err) {
-        if (!silent) notify('获取系统进程失败', (err as Error).message, 'error');
-      } finally {
-        if (!silent) setLoadingProcesses(false);
-      }
-    },
-    [notify]
-  );
-
-  // Initial load: ONLY fetch fast bootstrap (~15ms), NEVER block startup with heavy software/process scans!
-  useEffect(() => {
-    loadBootstrap();
-  }, [loadBootstrap]);
-
-  // Lazy-load Installed Software only when user actually opens the Software tab
-  useEffect(() => {
-    if (activeTab === 'software' && !softwareLoadedRef.current) {
-      softwareLoadedRef.current = true;
-      loadSoftware(false);
-    }
-  }, [activeTab, loadSoftware]);
-
-  // Auto-poll processes every 3s while on Processes tab
-  useEffect(() => {
-    if (activeTab !== 'processes') return;
-    loadProcesses(false);
-    if (!autoRefreshProcesses) return;
-    const timer = setInterval(() => {
-      loadProcesses(true);
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [activeTab, autoRefreshProcesses, loadProcesses]);
-
-  // Scan when workspace tab or subPath changes
-  useEffect(() => {
-    if (activeTab !== 'software' && activeTab !== 'processes') {
-      setSelectedApp(null);
-      setSelectedProc(null);
-      loadWorkspaceScan(activeTab, subPath);
-    } else if (activeTab === 'software') {
-      setSelectedFile(null);
-      setSelectedProc(null);
-    } else if (activeTab === 'processes') {
-      setSelectedFile(null);
-      setSelectedApp(null);
-    }
-  }, [activeTab, subPath, loadWorkspaceScan]);
-
-  // Live debounced Deep Search across subfolders & all mounted workspaces!
-  const isDeepSearchActive = searchQuery.trim().length > 0 && activeTab !== 'software' && activeTab !== 'processes';
-
-  useEffect(() => {
-    if (!isDeepSearchActive) {
-      setDeepResults([]);
-      setDeepSearching(false);
-      return;
-    }
-    let cancelled = false;
-    setDeepSearching(true);
-    const timer = setTimeout(async () => {
-      try {
-        const scopeParam = searchScope === 'all' ? 'all' : activeTab;
-        const res = await api.deepSearch({
-          q: searchQuery.trim(),
-          scope: scopeParam,
-          category: searchCategory,
-          searchContent,
-        });
-        if (!cancelled) setDeepResults(res.results);
-      } catch (err) {
-        if (!cancelled) notify('深度检索失败', (err as Error).message, 'error');
-      } finally {
-        if (!cancelled) setDeepSearching(false);
-      }
-    }, 220);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [isDeepSearchActive, searchQuery, searchScope, searchCategory, searchContent, activeTab, notify]);
-
-  const activeWorkspace = useMemo(
-    () => workspaces.find((w) => w.id === activeTab) || workspaces[0] || null,
-    [workspaces, activeTab]
-  );
-
-  const runningExeSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of processData?.processes || []) {
-      set.add(p.name.toLowerCase());
-    }
-    return set;
-  }, [processData]);
-
-  const sortedItems = useMemo(() => {
-    if (!scan) return [];
-    return [...scan.items].sort((a, b) => {
-      if (sortMode === 'size') return b.size - a.size;
-      if (sortMode === 'name') return a.name.localeCompare(b.name, 'zh-CN');
-      if (sortMode === 'category') {
-        const diff =
-          (FILE_CATEGORY_META[a.category]?.order ?? 9) -
-          (FILE_CATEGORY_META[b.category]?.order ?? 9);
-        return diff !== 0 ? diff : a.name.localeCompare(b.name, 'zh-CN');
-      }
-      return b.mtimeMs - a.mtimeMs;
-    });
-  }, [scan, sortMode]);
-
-  const refreshCurrentScan = useCallback(async () => {
-    scanCacheRef.current.clear();
-    await loadWorkspaceScan(activeTab, subPath);
-  }, [activeTab, subPath, loadWorkspaceScan]);
-
-  const handleRenameFile = useCallback(
-    async (item: FileItem, nextName: string) => {
-      try {
-        await api.renameItem(item.path, nextName, item.remoteHostId);
-        notify('重命名成功', `${item.name} → ${nextName}`, 'success');
-        await refreshCurrentScan();
-      } catch (err) {
-        notify('重命名失败', (err as Error).message, 'error');
-      }
-    },
-    [notify, refreshCurrentScan]
-  );
+  const actions = useDeskCraftActions({
+    activeTab,
+    subPath,
+    scan: data.scan,
+    setScan: data.setScan,
+    scanCacheRef: data.scanCacheRef,
+    setActiveTab,
+    setSubPath,
+    setViewMode,
+    setSelectedFile,
+    setSelectedApp,
+    selectedProc,
+    setSelectedProc,
+    setSoftwareApps: data.setSoftwareApps,
+    setWorkbenchState,
+    setToasts,
+    loadBootstrap: data.loadBootstrap,
+    loadWorkspaceScan: data.loadWorkspaceScan,
+    refreshCurrentScan: data.refreshCurrentScan,
+    loadSoftware: data.loadSoftware,
+    loadProcesses: data.loadProcesses,
+    notify,
+  });
 
   const handleCloseMenus = useCallback(() => {
     setContextMenu(null);
@@ -376,8 +183,8 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
   } = useDesktopClipboard({
     activeTab,
     subPath,
-    scan,
-    sortedItems,
+    scan: data.scan,
+    sortedItems: data.sortedItems,
     disabled: Boolean(
       workbenchState ||
         showAddFolder ||
@@ -387,9 +194,9 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         showCommand ||
         remoteTerminalTarget
     ),
-    onRefreshScan: refreshCurrentScan,
+    onRefreshScan: data.refreshCurrentScan,
     onClearSelectedFile: handleClearSelectedFile,
-    onRenameFile: handleRenameFile,
+    onRenameFile: actions.handleRenameFile,
     onPreviewFile: handlePreviewFileShortcut,
     onCloseMenus: handleCloseMenus,
     notify,
@@ -425,7 +232,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     setSubPath(nextSub);
   }
 
-  // Left Single-Click -> Direct Preview (disambiguated cleanly from double-click!)
   function handleFileLeftClick(item: FileItem) {
     setContextMenu(null);
     if (item.isDirectory) {
@@ -443,7 +249,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     }, 155);
   }
 
-  // Left Double-Click (or explicit Edit button) -> Direct Online Editor!
   function handleOpenWorkbench(item: FileItem, mode: 'preview' | 'edit' = 'edit') {
     if (clickTimerRef.current) {
       window.clearTimeout(clickTimerRef.current);
@@ -459,26 +264,21 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     setWorkbenchState({ file: item, mode: targetMode });
   }
 
-  // Right-Click -> Context Menu (with Copy/Cut/Paste/Rename/Trash + Properties!)
   function handleContextMenuItem(item: FileItem, x: number, y: number) {
     if (clickTimerRef.current) {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
     }
     setBlankContextMenu(null);
-    const menuW = 224;
-    const menuH = 380;
-    const clampedX = Math.min(x, window.innerWidth - menuW - 12);
-    const clampedY = Math.min(y, window.innerHeight - menuH - 12);
+    const clampedX = Math.min(x, window.innerWidth - 236);
+    const clampedY = Math.min(y, window.innerHeight - 392);
     setContextMenu({ x: Math.max(8, clampedX), y: Math.max(8, clampedY), item });
   }
 
   function handleContextMenuBlank(x: number, y: number) {
     setContextMenu(null);
-    const menuW = 216;
-    const menuH = 220;
-    const clampedX = Math.min(x, window.innerWidth - menuW - 12);
-    const clampedY = Math.min(y, window.innerHeight - menuH - 12);
+    const clampedX = Math.min(x, window.innerWidth - 228);
+    const clampedY = Math.min(y, window.innerHeight - 232);
     setBlankContextMenu({ x: Math.max(8, clampedX), y: Math.max(8, clampedY) });
   }
 
@@ -494,258 +294,24 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
     }
   }
 
-  // File handlers
-  async function handleOpenFile(item: FileItem) {
-    try {
-      await api.openPath(item.path);
-    } catch (err) {
-      notify('打开失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleRevealFile(item: FileItem) {
-    try {
-      await api.revealPath(item.path);
-    } catch (err) {
-      notify('定位失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleAssignShelf(fileName: string, shelfId: string) {
-    if (!scan) return;
-    setScan((prev) =>
-      prev
-        ? {
-            ...prev,
-            items: prev.items.map((i) => (i.name === fileName ? { ...i, shelfId } : i)),
-          }
-        : prev
-    );
-    setSelectedFile((prev) => (prev && prev.name === fileName ? { ...prev, shelfId } : prev));
-    try {
-      await api.assignFileShelf(activeTab, fileName, shelfId, scan.shelfScopeKey);
-      notify('已更新主题分组', fileName, 'success');
-    } catch (err) {
-      notify('保存分组失败', (err as Error).message, 'error');
-      loadWorkspaceScan(activeTab, subPath);
-    }
-  }
-
-  async function handleSmartClassify() {
-    if (classifying) return;
-    setClassifying(true);
-    try {
-      const res = await api.smartClassify(activeTab, subPath);
-      scanCacheRef.current.clear();
-      await loadWorkspaceScan(activeTab, subPath);
-      setViewMode('shelves');
-      notify(
-        res.usedAi ? 'AI 虚拟归类已完成（未改动桌面）' : '虚拟归类已完成（未改动桌面）',
-        `已在视图中归纳 ${res.classifiedCount} 项至 ${res.shelfCount} 个虚拟盒，磁盘文件 0 移动`,
-        'success'
-      );
-    } catch (err) {
-      notify('虚拟归类失败', (err as Error).message, 'error');
-    } finally {
-      setClassifying(false);
-    }
-  }
-
-  async function handleResetShelves() {
-    if (!scan) return;
-    try {
-      await api.resetShelves(activeTab, scan.shelfScopeKey);
-      await loadWorkspaceScan(activeTab, subPath);
-      notify('已恢复默认语义主题分类', undefined, 'info');
-    } catch (err) {
-      notify('恢复失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleCreateShelf(name: string, accent: string) {
-    try {
-      await api.createShelf(activeTab, { name, accent, scopeKey: scan?.shelfScopeKey });
-      notify('已创建自定义主题盒', `「${name}」已添加到画布`, 'success');
-      await loadWorkspaceScan(activeTab, subPath);
-    } catch (err) {
-      notify('创建失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleDeleteShelf(shelfId: string) {
-    try {
-      await api.deleteShelf(activeTab, shelfId, scan?.shelfScopeKey);
-      notify('已移除自定义主题盒', '项目已自动回到默认主题分组', 'info');
-      await loadWorkspaceScan(activeTab, subPath);
-    } catch (err) {
-      notify('移除失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleCreateNewFile(fileName: string) {
-    if (!scan) return;
-    try {
-      const created = await api.createTextFile(scan.path, fileName, '', scan.remoteHostId);
-      const refreshed = await api.scanWorkspace(activeTab, subPath);
-      setScan(refreshed);
-      const found = refreshed.items.find((i) => i.path === created.path);
-      if (found) setWorkbenchState({ file: found, mode: 'edit' });
-      notify(scan.isRemote ? '已在远程电脑新建文档' : '已新建本地文档', created.name, 'success');
-    } catch (err) {
-      notify('新建文档失败', (err as Error).message, 'error');
-      throw err;
-    }
-  }
-
-  async function handleUndo(batchId: string, toastId?: string) {
-    try {
-      const res = await api.undoOrganize(batchId);
-      if (toastId) setToasts((prev) => prev.filter((t) => t.id !== toastId));
-      notify('已一键撤回整理', `成功还原 ${res.restoredCount} 个文件到原路径`, 'success');
-      if (activeTab !== 'software' && activeTab !== 'processes') {
-        await loadWorkspaceScan(activeTab, subPath);
-      }
-    } catch (err) {
-      notify('撤回失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleRemoveWorkspace(id: string) {
-    try {
-      await api.removeWorkspace(id);
-      if (activeTab === id) {
-        setActiveTab('desktop');
-        setSubPath('');
-      }
-      await loadBootstrap();
-      notify('已从侧栏移除该文件夹', '本地真实文件未被修改', 'info');
-    } catch (err) {
-      notify('移除失败', (err as Error).message, 'error');
-    }
-  }
-
-  // Software handlers
-  async function handleLaunchApp(app: SoftwareItem) {
-    try {
-      await api.launchSoftware(app.id);
-      notify(`正在启动 ${app.name}`, undefined, 'success');
-      setSoftwareApps((prev) =>
-        prev.map((a) =>
-          a.id === app.id
-            ? { ...a, launchCount: a.launchCount + 1, lastLaunchedAt: Date.now() }
-            : a
-        )
-      );
-      setTimeout(() => loadProcesses(true), 1800);
-    } catch (err) {
-      notify('启动失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleUpdateAppMeta(
-    app: SoftwareItem,
-    patch: Partial<Pick<SoftwareItem, 'pinned' | 'category' | 'note'>>
-  ) {
-    setSoftwareApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, ...patch } : a)));
-    setSelectedApp((prev) => (prev && prev.id === app.id ? { ...prev, ...patch } : prev));
-    try {
-      await api.updateSoftwareMeta(app.id, patch);
-    } catch (err) {
-      notify('保存设置失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleOpenInstallDir(app: SoftwareItem) {
-    if (!app.installLocation) return;
-    try {
-      await api.openPath(app.installLocation);
-    } catch (err) {
-      notify('无法打开安装目录', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleUninstallApp(app: SoftwareItem) {
-    try {
-      await api.uninstallSoftware(app.id);
-      notify('已唤起系统卸载向导', `请在系统窗口中确认卸载 ${app.name}`, 'info');
-    } catch (err) {
-      notify('调用卸载程序失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleRemoveCustomApp(app: SoftwareItem) {
-    try {
-      await api.removeCustomSoftware(app.id);
-      setSelectedApp(null);
-      await loadSoftware(false);
-      notify('已移除自定义软件', app.name, 'info');
-    } catch (err) {
-      notify('移除失败', (err as Error).message, 'error');
-    }
-  }
-
-  // Process handlers
-  async function handleKillPid(proc: ProcessItem, includeTree = false) {
-    try {
-      await api.killProcess(proc.pid, includeTree);
-      notify(
-        includeTree ? `已结束进程树 ${proc.displayName}` : `已结束进程 ${proc.displayName}`,
-        `PID #${proc.pid} 已终止`,
-        'success'
-      );
-      if (selectedProc?.pid === proc.pid) setSelectedProc(null);
-      await loadProcesses(true);
-    } catch (err) {
-      notify('结束进程失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleKillGroup(name: string, count: number) {
-    try {
-      await api.killProcessGroup(name);
-      notify(`已结束整组进程 ${name}`, `已终止 ${count} 个相关进程`, 'success');
-      if (selectedProc?.name.toLowerCase() === name.toLowerCase()) setSelectedProc(null);
-      await loadProcesses(true);
-    } catch (err) {
-      notify('结束整组失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleSetPriority(proc: ProcessItem, priority: ProcessPriority) {
-    try {
-      await api.setProcessPriority(proc.pid, priority);
-      notify('已调整进程优先级', `${proc.displayName} (#${proc.pid}) → ${priority}`, 'success');
-      await loadProcesses(true);
-    } catch (err) {
-      notify('调整优先级失败', (err as Error).message, 'error');
-    }
-  }
-
-  async function handleRevealExe(exePath: string) {
-    try {
-      await api.revealPath(exePath);
-    } catch (err) {
-      notify('定位失败', (err as Error).message, 'error');
-    }
-  }
+  const { scan, activeWorkspace } = data;
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      {/* Left Navigation Rail */}
       <Sidebar
-        workspaces={workspaces}
+        workspaces={data.workspaces}
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         onOpenAddFolder={() => setShowAddFolder(true)}
-        onRemoveWorkspace={handleRemoveWorkspace}
+        onRemoveWorkspace={actions.handleRemoveWorkspace}
         onOpenCommandPalette={() => setShowCommand(true)}
-        softwareCount={softwareApps.length}
-        processCount={processData?.system.processCount || 0}
-        remoteHostCount={remoteHosts.length}
+        softwareCount={data.softwareApps.length}
+        processCount={data.processData?.system.processCount || 0}
+        remoteHostCount={data.remoteHosts.length}
         onOpenRemoteTerminal={() => {
-          if (remoteHosts[0]) {
+          if (data.remoteHosts[0]) {
             setRemoteTerminalTarget({
-              hostId: activeWorkspace?.remoteHostId || remoteHosts[0].id,
+              hostId: activeWorkspace?.remoteHostId || data.remoteHosts[0].id,
               cwd: activeWorkspace?.isRemote ? scan?.path || activeWorkspace.path : '',
             });
           }
@@ -756,37 +322,36 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         onSwitchSuite={onSwitchSuite}
       />
 
-      {/* Main Content Workspace */}
       <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
         {activeTab === 'software' ? (
           <SoftwareHubView
-            apps={softwareApps}
-            loading={loadingSoftware}
-            runningExeSet={runningExeSet}
+            apps={data.softwareApps}
+            loading={data.loadingSoftware}
+            runningExeSet={data.runningExeSet}
             selectedAppId={selectedApp?.id || null}
             onSelectApp={setSelectedApp}
-            onLaunchApp={handleLaunchApp}
-            onTogglePin={(app) => handleUpdateAppMeta(app, { pinned: !app.pinned })}
-            onOpenInstallDir={handleOpenInstallDir}
+            onLaunchApp={actions.handleLaunchApp}
+            onTogglePin={(app) => actions.handleUpdateAppMeta(app, { pinned: !app.pinned })}
+            onOpenInstallDir={actions.handleOpenInstallDir}
             onManageProcesses={() => setActiveTab('processes')}
-            onRefresh={() => loadSoftware(true)}
-            onAddedCustomApp={() => loadSoftware(false)}
+            onRefresh={() => data.loadSoftware(true)}
+            onAddedCustomApp={() => data.loadSoftware(false)}
             onNotify={(t, d, tone) => notify(t, d, tone)}
           />
         ) : activeTab === 'processes' ? (
           <ProcessManagerView
-            data={processData}
-            loading={loadingProcesses}
-            autoRefresh={autoRefreshProcesses}
-            onToggleAutoRefresh={() => setAutoRefreshProcesses((v) => !v)}
-            onRefresh={() => loadProcesses(false)}
-            cpuHistory={cpuHistory}
-            memHistory={memHistory}
+            data={data.processData}
+            loading={data.loadingProcesses}
+            autoRefresh={data.autoRefreshProcesses}
+            onToggleAutoRefresh={() => data.setAutoRefreshProcesses((v) => !v)}
+            onRefresh={() => data.loadProcesses(false)}
+            cpuHistory={data.cpuHistory}
+            memHistory={data.memHistory}
             selectedPid={selectedProc?.pid || null}
             onSelectProcess={setSelectedProc}
-            onKillPid={handleKillPid}
-            onKillGroup={handleKillGroup}
-            onRevealExe={handleRevealExe}
+            onKillPid={actions.handleKillPid}
+            onKillGroup={actions.handleKillGroup}
+            onRevealExe={actions.handleRevealExe}
           />
         ) : (
           <>
@@ -806,12 +371,12 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                 onChangeSortMode={setSortMode}
                 searchQuery={searchQuery}
                 onChangeSearchQuery={setSearchQuery}
-                onRefresh={() => loadWorkspaceScan(activeTab, subPath)}
-                isRefreshing={scanning}
+                onRefresh={() => data.loadWorkspaceScan(activeTab, subPath)}
+                isRefreshing={data.scanning}
                 onOpenExplorer={() => api.openPath(scan?.path || activeWorkspace.path)}
                 onOpenOrganize={() => setShowOrganize(true)}
-                onSmartClassify={handleSmartClassify}
-                isClassifying={classifying}
+                onSmartClassify={actions.handleSmartClassify}
+                isClassifying={actions.classifying}
                 onCreateNewFile={() => setShowCreateFile(true)}
                 onOpenRemoteTerminal={
                   activeWorkspace.remoteHostId
@@ -824,43 +389,45 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                 }
                 hasUndoHistory={Boolean(scan && scan.history.length > 0)}
                 onQuickUndo={() => {
-                  if (scan?.history[0]) handleUndo(scan.history[0].id);
+                  if (scan?.history[0]) actions.handleUndo(scan.history[0].id);
                 }}
               />
             )}
 
             <div className="flex-1 overflow-y-auto spatial-canvas-bg">
-              {isDeepSearchActive ? (
+              {data.isDeepSearchActive ? (
                 <DeepSearchPanel
                   query={searchQuery.trim()}
                   scope={searchScope}
                   activeWorkspaceName={activeWorkspace?.name || '当前目录'}
                   searchContent={searchContent}
                   category={searchCategory}
-                  loading={deepSearching}
-                  results={deepResults}
+                  loading={data.deepSearching}
+                  results={data.deepResults}
                   onChangeScope={(s) => setSearchScope(s === 'all' ? 'all' : 'current')}
                   onToggleSearchContent={() => setSearchContent((v) => !v)}
                   onChangeCategory={setSearchCategory}
                   onClearSearch={() => setSearchQuery('')}
-                  onOpenWorkbench={(hit) => handleOpenWorkbench(hit, canEditInBrowser(hit) ? 'edit' : 'preview')}
+                  onOpenWorkbench={(hit) =>
+                    handleOpenWorkbench(hit, canEditInBrowser(hit) ? 'edit' : 'preview')
+                  }
                   onJumpToLocation={handleJumpToDeepHitLocation}
-                  onReveal={handleRevealFile}
+                  onReveal={actions.handleRevealFile}
                 />
-              ) : scanError ? (
+              ) : data.scanError ? (
                 <div className="p-10 max-w-lg mx-auto mt-12 surface-card rounded-2xl text-center space-y-3">
                   <WarningCircle size={32} weight="duotone" className="text-rose-500 mx-auto" />
                   <div className="text-[15px] font-bold">读取本地目录失败</div>
-                  <p className="text-[12.5px] text-[var(--ink-muted)]">{scanError}</p>
+                  <p className="text-[12.5px] text-[var(--ink-muted)]">{data.scanError}</p>
                   <button
-                    onClick={() => loadWorkspaceScan(activeTab, subPath)}
+                    onClick={() => data.loadWorkspaceScan(activeTab, subPath)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-[13px] font-semibold cursor-pointer"
                   >
                     <ArrowsClockwise size={14} />
                     <span>重新扫描</span>
                   </button>
                 </div>
-              ) : !scan || (scanning && scan.workspaceId !== activeTab) ? (
+              ) : !scan || (data.scanning && scan.workspaceId !== activeTab) ? (
                 <div className="p-6 max-w-[1640px] mx-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                   {Array.from({ length: 6 }).map((_, i) => (
                     <div
@@ -877,7 +444,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
               ) : viewMode === 'shelves' ? (
                 <FileShelvesView
                   scan={scan}
-                  items={sortedItems}
+                  items={data.sortedItems}
                   selectedIds={selectedIds}
                   onChangeSelectedIds={setSelectedIds}
                   clipboard={clipboard}
@@ -886,18 +453,18 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                   onOpenWorkbench={handleOpenWorkbench}
                   onContextMenuItem={handleContextMenuItem}
                   onContextMenuBlank={handleContextMenuBlank}
-                  onOpenExternal={handleOpenFile}
-                  onRevealItem={handleRevealFile}
-                  onAssignShelf={handleAssignShelf}
-                  onDeleteShelf={handleDeleteShelf}
-                  onResetShelves={handleResetShelves}
-                  onSmartClassify={handleSmartClassify}
-                  isClassifying={classifying}
+                  onOpenExternal={actions.handleOpenFile}
+                  onRevealItem={actions.handleRevealFile}
+                  onAssignShelf={actions.handleAssignShelf}
+                  onDeleteShelf={actions.handleDeleteShelf}
+                  onResetShelves={actions.handleResetShelves}
+                  onSmartClassify={actions.handleSmartClassify}
+                  isClassifying={actions.classifying}
                   onCreateShelf={() => setShowCreateShelf(true)}
                 />
               ) : viewMode === 'grid' ? (
                 <FileGridView
-                  items={sortedItems}
+                  items={data.sortedItems}
                   layoutMode={gridLayout}
                   onChangeLayoutMode={handleChangeGridLayout}
                   selectedIds={selectedIds}
@@ -909,19 +476,19 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
                   onContextMenuItem={handleContextMenuItem}
                   onContextMenuBlank={handleContextMenuBlank}
                   onMoveItemsToDir={handleMoveItemsToDir}
-                  onOpenExternal={handleOpenFile}
-                  onRevealItem={handleRevealFile}
+                  onOpenExternal={actions.handleOpenFile}
+                  onRevealItem={actions.handleRevealFile}
                 />
               ) : (
                 <StorageTreemapView
                   scan={scan}
-                  items={sortedItems}
+                  items={data.sortedItems}
                   onSelectItem={handleFileLeftClick}
                   onOpenItem={(item) => {
                     if (item.isDirectory) handleEnterFolder(item);
                     else if (canEditInBrowser(item)) handleOpenWorkbench(item, 'edit');
                     else if (canPreviewInBrowser(item)) handleOpenWorkbench(item, 'preview');
-                    else handleOpenFile(item);
+                    else actions.handleOpenFile(item);
                   }}
                   onOpenOrganize={() => setShowOrganize(true)}
                 />
@@ -931,7 +498,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         )}
       </main>
 
-      {/* Right Floating Quick-Look Inspector Drawer */}
       <AnimatePresence>
         {selectedFile && activeTab !== 'software' && activeTab !== 'processes' && scan && (
           <InspectorDrawer
@@ -947,10 +513,10 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
               setSelectedFile(null);
               handleEnterFolder(item);
             }}
-            onOpenFile={handleOpenFile}
-            onRevealFile={handleRevealFile}
-            onRenameFile={handleRenameFile}
-            onAssignShelf={handleAssignShelf}
+            onOpenFile={actions.handleOpenFile}
+            onRevealFile={actions.handleRevealFile}
+            onRenameFile={actions.handleRenameFile}
+            onAssignShelf={actions.handleAssignShelf}
           />
         )}
         {selectedApp && activeTab === 'software' && (
@@ -958,11 +524,11 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             mode="software"
             app={selectedApp}
             onClose={() => setSelectedApp(null)}
-            onLaunchApp={handleLaunchApp}
-            onOpenInstallDir={handleOpenInstallDir}
-            onUninstallApp={handleUninstallApp}
-            onRemoveCustomApp={handleRemoveCustomApp}
-            onUpdateAppMeta={handleUpdateAppMeta}
+            onLaunchApp={actions.handleLaunchApp}
+            onOpenInstallDir={actions.handleOpenInstallDir}
+            onUninstallApp={actions.handleUninstallApp}
+            onRemoveCustomApp={actions.handleRemoveCustomApp}
+            onUpdateAppMeta={actions.handleUpdateAppMeta}
           />
         )}
         {selectedProc && activeTab === 'processes' && (
@@ -970,20 +536,19 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             mode="process"
             proc={selectedProc}
             onClose={() => setSelectedProc(null)}
-            onKillProcess={handleKillPid}
-            onSetPriority={handleSetPriority}
-            onRevealExe={handleRevealExe}
+            onKillProcess={actions.handleKillPid}
+            onSetPriority={actions.handleSetPriority}
+            onRevealExe={actions.handleRevealExe}
           />
         )}
       </AnimatePresence>
 
-      {/* Full In-Browser File Viewer & Live Editor Modal */}
       <AnimatePresence>
         {workbenchState && (
           <FileWorkbenchModal
             file={workbenchState.file}
             initialMode={workbenchState.mode}
-            siblingFiles={isDeepSearchActive ? deepResults : sortedItems}
+            siblingFiles={data.isDeepSearchActive ? data.deepResults : data.sortedItems}
             onSelectFile={(next, nextMode) =>
               setWorkbenchState({ file: next, mode: nextMode || workbenchState.mode })
             }
@@ -991,17 +556,16 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             onClose={() => setWorkbenchState(null)}
             onSaved={() => {
               if (activeTab !== 'software' && activeTab !== 'processes') {
-                loadWorkspaceScan(activeTab, subPath);
+                data.loadWorkspaceScan(activeTab, subPath);
               }
             }}
-            onOpenExternal={handleOpenFile}
-            onReveal={handleRevealFile}
+            onOpenExternal={actions.handleOpenFile}
+            onReveal={actions.handleRevealFile}
             onNotify={(t, d, tone) => notify(t, d, tone)}
           />
         )}
       </AnimatePresence>
 
-      {/* Floating Bottom Desktop Action Bar (Multi-Select & Clipboard Dock) */}
       {activeTab !== 'software' && activeTab !== 'processes' && (
         <SelectionActionDock
           selectedItems={selectedFileItems}
@@ -1017,7 +581,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         />
       )}
 
-      {/* Right-Click File / Folder Context Menu */}
       {contextMenu && (
         <FileItemContextMenu
           menu={contextMenu}
@@ -1034,8 +597,8 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
           onRename={handlePromptRename}
           onTrash={handleTrashItems}
           onShowProperties={(it) => setSelectedFile(it)}
-          onOpenExternal={handleOpenFile}
-          onReveal={handleRevealFile}
+          onOpenExternal={actions.handleOpenFile}
+          onReveal={actions.handleRevealFile}
           onCopyPath={(p) => {
             navigator.clipboard?.writeText(p);
             notify('已复制完整路径', p, 'success');
@@ -1043,7 +606,6 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         />
       )}
 
-      {/* Right-Click Blank Area Context Menu */}
       {blankContextMenu && (
         <BlankAreaContextMenu
           menu={blankContextMenu}
@@ -1053,22 +615,21 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
           onPaste={handlePasteHere}
           onCreateFolder={handleCreateSubFolder}
           onCreateFile={() => setShowCreateFile(true)}
-          onSelectAll={() => setSelectedIds(new Set(sortedItems.map((i) => i.id)))}
-          onRefresh={refreshCurrentScan}
+          onSelectAll={() => setSelectedIds(new Set(data.sortedItems.map((i) => i.id)))}
+          onRefresh={data.refreshCurrentScan}
         />
       )}
 
-      {/* Modals & Command Palette */}
       <AnimatePresence>
         {showAddFolder && (
           <AddFolderModal
-            knownPaths={knownPaths}
-            remoteHosts={remoteHosts}
+            knownPaths={data.knownPaths}
+            remoteHosts={data.remoteHosts}
             onClose={() => setShowAddFolder(false)}
-            onRemotesChanged={loadBootstrap}
+            onRemotesChanged={data.loadBootstrap}
             onAdded={async (wsId) => {
               setShowAddFolder(false);
-              await loadBootstrap();
+              await data.loadBootstrap();
               handleSelectTab(wsId);
             }}
             onNotify={(t, d, tone) => notify(t, d, tone)}
@@ -1082,14 +643,14 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
             history={scan.history}
             onClose={() => setShowOrganize(false)}
             onApplyVirtual={async () => {
-              await handleSmartClassify();
+              await actions.handleSmartClassify();
               setShowOrganize(false);
               setViewMode('shelves');
             }}
             onApplied={async (batchId, movedCount, label) => {
               setShowOrganize(false);
-              scanCacheRef.current.clear();
-              await loadWorkspaceScan(activeTab, subPath);
+              data.scanCacheRef.current.clear();
+              await data.loadWorkspaceScan(activeTab, subPath);
               notify(
                 `已完成「${label}」`,
                 `安全移动了 ${movedCount} 个项目，可随时一键撤回`,
@@ -1098,7 +659,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
               );
             }}
             onUndo={async (batchId) => {
-              await handleUndo(batchId);
+              await actions.handleUndo(batchId);
             }}
           />
         )}
@@ -1106,7 +667,7 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
         {showCreateShelf && (
           <CreateShelfModal
             onClose={() => setShowCreateShelf(false)}
-            onCreate={handleCreateShelf}
+            onCreate={actions.handleCreateShelf}
           />
         )}
 
@@ -1114,13 +675,13 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
           <CreateFileModal
             currentDir={scan.path}
             onClose={() => setShowCreateFile(false)}
-            onCreate={handleCreateNewFile}
+            onCreate={actions.handleCreateNewFile}
           />
         )}
 
-        {remoteTerminalTarget && remoteHosts.length > 0 && (
+        {remoteTerminalTarget && data.remoteHosts.length > 0 && (
           <RemoteTerminalModal
-            remoteHosts={remoteHosts}
+            remoteHosts={data.remoteHosts}
             initialHostId={remoteTerminalTarget.hostId}
             initialCwd={remoteTerminalTarget.cwd}
             onClose={() => setRemoteTerminalTarget(null)}
@@ -1130,26 +691,25 @@ export default function App({ onSwitchSuite }: DeskCraftAppProps = {}) {
 
         {showCommand && (
           <CommandPalette
-            workspaces={workspaces}
+            workspaces={data.workspaces}
             files={scan?.items || []}
-            apps={softwareApps}
+            apps={data.softwareApps}
             onClose={() => setShowCommand(false)}
             onSelectWorkspace={(id) => handleSelectTab(id)}
             onOpenFile={(file) => {
               if (file.isDirectory) handleEnterFolder(file);
               else if (canPreviewInBrowser(file)) handleOpenWorkbench(file, 'preview');
-              else handleOpenFile(file);
+              else actions.handleOpenFile(file);
             }}
-            onLaunchApp={handleLaunchApp}
+            onLaunchApp={actions.handleLaunchApp}
           />
         )}
       </AnimatePresence>
 
-      {/* Tactile Toast Notifications */}
       <ToastHost
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
-        onUndo={(batchId, toastId) => handleUndo(batchId, toastId)}
+        onUndo={(batchId, toastId) => actions.handleUndo(batchId, toastId)}
       />
     </div>
   );
